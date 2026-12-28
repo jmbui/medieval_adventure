@@ -295,9 +295,17 @@ export class GameRenderer {
       this.tileElevations.set(`${tile.x},${tile.z}`, tile.elevation);
     }
 
+    // Index fence and wall tiles so fences auto-connect cleanly along N/S/E/W edges and corners.
+    const fenceConnectSet = new Set<string>();
+    for (const obj of world.objects) {
+      if (obj.kind === "fence" || obj.kind === "town_wall" || obj.kind === "timber_wall") {
+        fenceConnectSet.add(`${obj.x},${obj.z}`);
+      }
+    }
+
     for (const obj of world.objects) {
       const elev = this.tileElevations.get(`${obj.x},${obj.z}`) ?? 0;
-      const visual = this.createObjectVisual(obj, elev);
+      const visual = this.createObjectVisual(obj, elev, fenceConnectSet);
       this.worldGroup.add(visual.group);
       this.objectVisuals.set(obj.id, visual);
     }
@@ -692,7 +700,11 @@ export class GameRenderer {
     return group;
   }
 
-  private createObjectVisual(obj: WorldObjectState, elevation: number): ObjectVisual {
+  private createObjectVisual(
+    obj: WorldObjectState,
+    elevation: number,
+    fenceConnectSet?: Set<string>
+  ): ObjectVisual {
     const group = new THREE.Group();
     group.position.set(obj.x, elevation, obj.z);
 
@@ -1031,22 +1043,38 @@ export class GameRenderer {
 
     if (obj.kind === "fence") {
       const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5330, flatShading: true });
-      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 0.12), woodMat);
-      postL.position.set(0, 0.36, -0.34);
-      postL.castShadow = true;
-      postL.userData = { objectId: obj.id, objectKind: obj.kind };
-      const postR = postL.clone();
-      postR.position.z = 0.34;
-      postR.userData = { objectId: obj.id, objectKind: obj.kind };
-      const railTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.94), woodMat);
-      railTop.position.set(0, 0.56, 0);
-      railTop.castShadow = true;
-      railTop.userData = { objectId: obj.id, objectKind: obj.kind };
-      const railBot = railTop.clone();
-      railBot.position.y = 0.28;
-      railBot.userData = { objectId: obj.id, objectKind: obj.kind };
-      group.add(postL, postR, railTop, railBot);
-      this.objectMeshes.push(postL, postR, railTop, railBot);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.76, 0.14), woodMat);
+      post.position.set(0, 0.38, 0);
+      post.castShadow = true;
+      post.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(post);
+      this.objectMeshes.push(post);
+
+      const hasN = fenceConnectSet?.has(`${obj.x},${obj.z - 1}`) ?? false;
+      const hasS = fenceConnectSet?.has(`${obj.x},${obj.z + 1}`) ?? false;
+      const hasW = fenceConnectSet?.has(`${obj.x - 1},${obj.z}`) ?? false;
+      const hasE = fenceConnectSet?.has(`${obj.x + 1},${obj.z}`) ?? false;
+      const hasAny = hasN || hasS || hasW || hasE;
+
+      const addRail = (sx: number, sz: number, ox: number, oz: number): void => {
+        for (const ry of [0.28, 0.56]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(sx, 0.09, sz), woodMat);
+          rail.position.set(ox, ry, oz);
+          rail.castShadow = true;
+          rail.userData = { objectId: obj.id, objectKind: obj.kind };
+          group.add(rail);
+          this.objectMeshes.push(rail);
+        }
+      };
+
+      if (hasN) addRail(0.08, 0.52, 0, -0.26);
+      if (hasS) addRail(0.08, 0.52, 0, 0.26);
+      if (hasW) addRail(0.52, 0.08, -0.26, 0);
+      if (hasE) addRail(0.52, 0.08, 0.26, 0);
+      if (!hasAny) {
+        addRail(0.08, 0.72, 0, 0);
+      }
+
       return { group };
     }
 
