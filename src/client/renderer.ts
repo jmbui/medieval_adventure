@@ -89,6 +89,9 @@ export class GameRenderer {
   private readonly remotePlayerGroup = new THREE.Group();
   private readonly remotePlayerVisuals = new Map<string, THREE.Group>();
   private readonly buildingRoofVisuals: { readonly roof: BuildingRoof; readonly mesh: THREE.Object3D }[] = [];
+  private readonly windmillRotors: THREE.Object3D[] = [];
+  private readonly terrainMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly sharedTileGeo = new THREE.BoxGeometry(1, 0.6, 1);
   private readonly tileElevations = new Map<string, number>();
 
   private readonly playerGroup = new THREE.Group();
@@ -195,6 +198,8 @@ export class GameRenderer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x8bb8d9);
@@ -255,12 +260,6 @@ export class GameRenderer {
 
   private clearWorld(): void {
     this.worldGroup.clear();
-    for (const mesh of this.tileMeshes) {
-      const mat = mesh.material;
-      if (mat instanceof THREE.Material) {
-        mat.dispose();
-      }
-    }
     this.tileMeshes.length = 0;
     this.objectMeshes.length = 0;
     this.objectVisuals.clear();
@@ -268,24 +267,34 @@ export class GameRenderer {
     this.npcHpBars.clear();
     this.npcHitMeshes.length = 0;
     this.buildingRoofVisuals.length = 0;
+    this.windmillRotors.length = 0;
     this.tileElevations.clear();
+  }
+
+  private getTerrainMaterial(terrain: string, color: number): THREE.MeshStandardMaterial {
+    const key = `${terrain}:${color}`;
+    let mat = this.terrainMaterialCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: terrain === "water" ? 0.22 : terrain === "stone" ? 0.85 : 0.92,
+        metalness: terrain === "water" ? 0.12 : 0.0,
+        flatShading: true
+      });
+      this.terrainMaterialCache.set(key, mat);
+    }
+    return mat;
   }
 
   private buildWorld(world: WorldChunk): void {
     this.clearWorld();
-    const tileGeo = new THREE.BoxGeometry(1, 0.6, 1);
 
     for (const tile of world.tiles) {
       const palette = TERRAIN_COLORS[tile.terrain] ?? TERRAIN_COLORS.grass;
       const color = palette[(tile.x * 7 + tile.z * 13) % palette.length];
-      const mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness: tile.terrain === "water" ? 0.25 : 0.92,
-        metalness: 0.0,
-        flatShading: true
-      });
+      const mat = this.getTerrainMaterial(tile.terrain, color);
 
-      const mesh = new THREE.Mesh(tileGeo, mat);
+      const mesh = new THREE.Mesh(this.sharedTileGeo, mat);
       mesh.position.set(tile.x, tile.elevation - 0.3, tile.z);
       mesh.receiveShadow = true;
       mesh.userData = { tileX: tile.x, tileZ: tile.z, terrain: tile.terrain };
@@ -1304,28 +1313,32 @@ export class GameRenderer {
       cap.castShadow = true;
       cap.userData = { objectId: obj.id, objectKind: obj.kind };
 
-      // Windmill sail cross facing south (+Z)
+      // Windmill sail rotor group facing south (+Z) — rotated smoothly in the render loop
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 2.75, 0.9);
+
       const hub = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.3), woodMat);
-      hub.position.set(0, 2.75, 0.78);
+      hub.position.set(0, 0, -0.12);
       hub.userData = { objectId: obj.id, objectKind: obj.kind };
 
       const bladeV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.6, 0.06), woodMat);
-      bladeV.position.set(0, 2.75, 0.9);
       bladeV.userData = { objectId: obj.id, objectKind: obj.kind };
       const bladeH = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 0.06), woodMat);
-      bladeH.position.set(0, 2.75, 0.9);
       bladeH.userData = { objectId: obj.id, objectKind: obj.kind };
 
       const sail1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.95, 0.04), sailMat);
-      sail1.position.set(0.16, 3.55, 0.92);
+      sail1.position.set(0.16, 0.8, 0.02);
       const sail2 = sail1.clone();
-      sail2.position.set(-0.16, 1.95, 0.92);
+      sail2.position.set(-0.16, -0.8, 0.02);
       const sail3 = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.32, 0.04), sailMat);
-      sail3.position.set(0.8, 2.9, 0.92);
+      sail3.position.set(0.8, 0.15, 0.02);
       const sail4 = sail3.clone();
-      sail4.position.set(-0.8, 2.6, 0.92);
+      sail4.position.set(-0.8, -0.15, 0.02);
 
-      group.add(base, tower, cap, hub, bladeV, bladeH, sail1, sail2, sail3, sail4);
+      rotor.add(hub, bladeV, bladeH, sail1, sail2, sail3, sail4);
+      this.windmillRotors.push(rotor);
+
+      group.add(base, tower, cap, rotor);
       this.objectMeshes.push(base, tower, cap, hub, bladeV, bladeH);
       return { group };
     }
@@ -2098,12 +2111,27 @@ export class GameRenderer {
       }
 
       case "mace": {
-        const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.52), woodHandleMat);
-        shaft.position.set(-0.1, 0, 0.3);
+        const grip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.42), woodHandleMat);
+        grip.position.set(0.02, 0, -0.02);
+        grip.rotation.y = 0.65;
+        grip.castShadow = true;
+
+        const collar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.06), accentMat);
+        collar.position.set(0.12, 0, -0.15);
+        collar.rotation.y = 0.65;
+
         const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), primaryMat);
-        head.position.set(-0.1, 0, 0.58);
+        head.position.set(0.19, 0.01, -0.25);
         head.castShadow = true;
-        group.add(shaft, head);
+
+        const flangeA = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.05), accentMat);
+        flangeA.position.copy(head.position);
+        flangeA.rotation.y = 0.65;
+        const flangeB = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.05), accentMat);
+        flangeB.position.copy(head.position);
+        flangeB.rotation.y = 0.65;
+
+        group.add(grip, collar, head, flangeA, flangeB);
         break;
       }
 
@@ -2635,9 +2663,33 @@ export class GameRenderer {
       const pz = p.prevZ + (p.z - p.prevZ) * alpha;
       const elev = this.tileElevations.get(`${p.x},${p.z}`) ?? 0;
 
-      const walkBob = p.action === "walking" ? Math.abs(Math.sin(now * 0.015)) * 0.08 : 0;
+      const walkBob =
+        p.action === "walking"
+          ? Math.abs(Math.sin(now * 0.015)) * 0.08
+          : Math.sin(now * 0.0028) * 0.016;
       this.playerGroup.position.set(px, elev + walkBob, pz);
       this.playerGroup.rotation.y = p.facingAngle;
+
+      // Gently spin Local Farm windmill sails
+      for (const rotor of this.windmillRotors) {
+        rotor.rotation.z = -now * 0.00075;
+      }
+
+      // Smoothly interpolate remote multiplayer players between ticks
+      if (this.latestSnapshot.otherPlayers) {
+        for (const other of this.latestSnapshot.otherPlayers) {
+          const remoteGroup = this.remotePlayerVisuals.get(other.id);
+          if (!remoteGroup) continue;
+          const rx = other.prevX + (other.x - other.prevX) * alpha;
+          const rz = other.prevZ + (other.z - other.prevZ) * alpha;
+          const rElev = this.tileElevations.get(`${other.x},${other.z}`) ?? 0;
+          const rBob =
+            other.action === "walking"
+              ? Math.abs(Math.sin(now * 0.015)) * 0.08
+              : Math.sin(now * 0.0028) * 0.015;
+          remoteGroup.position.set(rx, rElev + rBob, rz);
+        }
+      }
 
       // Keep directional sunlight & shadow frustum centered on the player across the 400x400 world.
       this.sunLight.position.set(px + 22, 36, pz + 18);
