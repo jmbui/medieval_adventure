@@ -1,0 +1,478 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=0.9in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+
+\definecolor{accent}{RGB}{45,86,142}
+\definecolor{muted}{RGB}{90,98,108}
+\definecolor{border}{RGB}{210,214,220}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=accent,
+  urlcolor=accent,
+  pdftitle={OSRS Browser RPG -- Game Design Report},
+  pdfauthor={Engineering Design Documentation}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\textcolor{muted}{OSRS Browser RPG -- Game Design Report}}
+\fancyhead[R]{\small\textcolor{muted}{Phase 2 In Progress \textbullet\ 10$\times$10 World \textbullet\ Seed 2032}}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% -----------------------------------------------------------------------------
+% Title Page
+% -----------------------------------------------------------------------------
+\begin{titlepage}
+  \pagenumbering{gobble}
+  \centering
+  \vspace*{2.0cm}
+  {\Huge\bfseries OSRS Browser RPG\par}
+  \vspace{0.4cm}
+  {\Large\textcolor{accent}{Game Design \& Technical Specification Report}\par}
+  \vspace{0.25cm}
+  {\normalsize\textcolor{muted}{Phase 1 Complete \textbullet\ Phase 2 Open World (10$\times$10 Chunks)}\par}
+  \vspace{0.8cm}
+  \textcolor{border}{\rule{0.75\textwidth}{0.8pt}}
+  \vspace{0.9cm}
+
+  \begin{tabular}{rl}
+    \textbf{Engine \& Stack:} & TypeScript, Vite 6, Three.js (WebGL) \\
+    \textbf{Simulation Cadence:} & Discrete $600\text{\,ms}$ tick loop (authoritative core) \\
+    \textbf{World Seed \& Size:} & \texttt{2032} ($10 \times 10$ chunks = $400 \times 400$ tiles, $3 \times 3$ streamed) \\
+    \textbf{Implemented Skills:} & 15 (6 Combat, 3 Gathering, 6 Artisan / Utility) \\
+    \textbf{Currency \& Economy:} & \texttt{coins} + Coin Pouch, Reusable Shop UI, Chest ($16$/chest), Bank ($120$, $100\text{\,gp}$ unlock) \\
+    \textbf{Automated Tests:} & 66 unit tests across 18 suites (\texttt{node:test}) \\
+    \textbf{Build Status:} & \texttt{tsc --noEmit \&\& vite build} (0 errors, $\approx 728\text{\,kB}$ JS) \\
+    \textbf{Report Date:} & December 27, 2026 \\
+  \end{tabular}
+
+  \vfill
+  {\small Generated directly from the active repository source in \texttt{/Users/justin/Documents/OSRS Clone}.\par}
+  \vspace*{1.0cm}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+\pagenumbering{arabic}
+
+% -----------------------------------------------------------------------------
+\section{Executive Summary \& Problem Statement}
+% -----------------------------------------------------------------------------
+The \textbf{OSRS Browser RPG} is a single-player, Old School RuneScape (OSRS)-inspired browser role-playing game built to run with zero backend requirements while maintaining a clean client--server boundary for future multiplayer hosting. The core engineering objective is to decouple all game rules, tick timing, pathfinding, and state mutations from rendering and DOM manipulation so that the exact same simulation module can execute locally or inside a Node.js WebSocket server.
+
+With \textbf{Phase 1} complete, the repository includes:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{15 functional skills} spanning combat (including custom Mana-based \emph{Magic}), gathering, processing, pottery, firemaking, and prayer, all governed by the classic OSRS exponential experience curve (levels 1--99).
+  \item \textbf{108 procedurally generated equipment items} across 6 metal tiers (\emph{Copper} through \emph{Mithril}) and 6 wood tiers (\emph{Pine} through \emph{Yew}), plus silver/gold precious metals, pottery vessels, hides, gems, accessories, elemental runes, staves, spellbooks, and wizard/mystic robes.
+  \item \textbf{Currency \& persistent storage}: stackable \texttt{coins} with a tool-belt \textbf{Coin Pouch} (auto-collect on pickup), a \textbf{Personal Chest} ($16$ unique stackable slots per chest, expandable via \texttt{chestCount}), and a \textbf{locked Bank} ($120$ slots reserved for future coin unlock/upkeep).
+  \item \textbf{Complete 3D on-character equipment and gathering visuals} with tick-synchronized animations for melee swings, bow draw/release, fishing casts, walking, and colored traveling magic projectile spheres.
+  \item \textbf{Deterministic persistence} via \texttt{localStorage} and JSON export with backward-compatible migration for older save schemas.
+  \item \textbf{Zero-dependency unit test suite} verifying pathfinding, world determinism, XP math, recipe integrity, crafting loops, firemaking, prayer, magic, rune pouch, coin pouch, storage limits, and save/load behavior.
+\end{itemize}
+
+% -----------------------------------------------------------------------------
+\section{System Architecture}
+% -----------------------------------------------------------------------------
+The codebase is organized into five isolated layers (Table~\ref{tab:architecture}). Neither \texttt{src/shared/} nor \texttt{src/sim/} imports any DOM or Three.js module.
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Layered repository architecture and module responsibilities.}
+  \label{tab:architecture}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    \textbf{Layer} & \textbf{Directory} & \textbf{Primary Responsibilities} \\
+    \midrule
+    Shared & \texttt{src/shared/} & Pure types, item/object/NPC tables, recipes, magic/regen math, pathfinding, protocol \\
+    Simulation & \texttt{src/sim/} & Authoritative $600\text{\,ms}$ tick loop, $10\times 10$ map (\texttt{worldMap.ts}), $3\times 3$ streaming (\texttt{worldStream.ts}) \\
+    Transport & \texttt{src/transport/} & \texttt{IGameTransport} interface and \texttt{LocalTransport(seed, openWorld)} \\
+    Client & \texttt{src/client/} & Three.js renderer (roofs, lanterns), 2D minimap, 6-tab HUD, Shop UI, SVG icons \\
+    Tests & \texttt{tests/} & Native TypeScript \texttt{node:test} suites (66 passing tests) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Core Simulation Constants}
+All core simulation timings and bounds are centralized in \texttt{src/shared/data.ts} and \texttt{src/shared/magic.ts}:
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Tick interval:} $\text{TICK\_MS} = 600\text{\,ms}$ ($1.\overline{6}$ ticks/second).
+  \item \textbf{Chunk dimensions:} $\text{CHUNK\_SIZE} = 40$ tiles ($40 \times 40 = 1{,}600$ tiles per chunk).
+  \item \textbf{Inventory capacity:} $\text{INVENTORY\_SIZE} = 28$ slots ($4 \times 7$ grid).
+  \item \textbf{Personal Chest capacity:} $\text{CHEST\_SLOTS\_PER\_CHEST} = 16$ unique stackable slots per chest (\texttt{chestCount} starts at $1$).
+  \item \textbf{Bank capacity:} $\text{BANK\_MAX\_SLOTS} = 120$ unique stackable slots (\texttt{bankUnlocked = false}).
+  \item \textbf{Ground item lifetime:} $\text{GROUND\_ITEM\_DESPAWN\_TICKS} = 42$ ticks ($25.2\text{\,s}$), blinking during the final $5\text{\,s}$.
+  \item \textbf{Player spawn tile:} $(x, z) = (18, 20)$ inside the central cobblestone courtyard (\texttt{seed = 2032}).
+  \item \textbf{Magic range \& Home Teleport cooldown:} $\text{MAGIC\_COMBAT\_RANGE} = 6$ tiles; $\text{HOME\_TELEPORT\_COOLDOWN\_TICKS} = 25$ ticks ($15\text{\,s}$).
+\end{itemize}
+
+\subsection{Tick Execution Pipeline}
+Each invocation of \texttt{stepTick()} executes in four deterministic stages:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{World housekeeping:} Respawn depleted resource nodes, expire dropped ground items, extinguish expired player-lit fires, respawn/wander NPCs, regenerate level-scaled HP (out of combat) and Mana (continuous once unlocked), and drain active Prayer points.
+  \item \textbf{Command ingestion:} Drain queued \texttt{ClientCommand} objects from the transport layer (latest movement or interaction command overrides previous pending targets).
+  \item \textbf{Movement resolution:} Advance the player at most $1$ tile per tick along the queued BFS path (with diagonal corner-cutting prevented).
+  \item \textbf{Action resolution:} Execute combat (\texttt{processCombatStep}), ground pickup (auto-routing \texttt{coins} to the Coin Pouch when present), NPC dialogue/training, fire cooking interaction, or object gathering/station opening (including \texttt{chest} and \texttt{bank\_booth}).
+\end{enumerate}
+
+% -----------------------------------------------------------------------------
+\section{Implemented Skills \& Mechanisms}
+% -----------------------------------------------------------------------------
+Fifteen skills are currently implemented and rendered in a compact, non-scrolling 3-column inline-SVG icon grid with per-tile XP progress bars and hover tooltips. Table~\ref{tab:skills} summarizes all active skills.
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Summary of all 15 implemented skills and core gameplay loops.}
+  \label{tab:skills}
+  \begin{tabular}{@{}llp{8.0cm}@{}}
+    \toprule
+    \textbf{Skill} & \textbf{Category} & \textbf{Core Mechanics \& World Integration} \\
+    \midrule
+    Attack & Combat & Governs melee accuracy and unlocks higher melee hit chance. \\
+    Strength & Combat & Governs melee maximum hit alongside weapon strength bonuses. \\
+    Defence & Combat & Reduces enemy melee hit chance; gates metal armor ($1$--$60$). \\
+    Ranged & Combat & Governs bow accuracy/max hit at $6$-tile range; consumes arrows. \\
+    Magic & Combat & Locked until trained by Mage Alaric; Mana + 4 elemental runes; 16 spells + Home Teleport. \\
+    Hitpoints & Combat & Starts at Lvl 10 ($1{,}154$ XP); determines maximum player health and regen rate. \\
+    Woodcutting & Gathering & 6 trees (\emph{Pine}--\emph{Yew}, Lvl $1$--$75$), $4$-tick interval, best-axe bonus. \\
+    Mining & Gathering & 8 rock types (incl.\ Clay, Silver, Gold, Mithril), $4$-tick interval, $8\%$ gem roll on metal ores. \\
+    Fishing & Gathering & 5 river spots (\emph{Shrimp}--\emph{Shark}, Lvl $1$--$60$), $4$-tick continuous catching. \\
+    Firemaking & Artisan & Light any log with \texttt{tinderbox} ($60$--$120\text{\,s}$ burn); spawns usable cooking fire. \\
+    Smithing & Artisan & Smelt 6 combat metals + Silver/Gold at Furnace; forge 11 templates/tier at Anvil. \\
+    Crafting & Artisan & Pottery (wheel + furnace firing), leather armor, gem cutting, Silver/Gold amulets. \\
+    Fletching & Artisan & Carve arrow shafts ($1\text{ log}\to 15$), bows, round shields; assemble arrows. \\
+    Cooking & Artisan & Campfire/ground fires; level-scaled burn chance; pottery dishes return vessels. \\
+    Prayer & Utility & Bury \texttt{bones}/\texttt{big\_bones}; 4 toggleable prayers; recharge at courtyard Altar. \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Interface, Equipment, Tool Belt \& Storage}
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{6-Tab Sidebar HUD:} \emph{Bag}, \emph{Equip}, \emph{Tools}, \emph{Spells}, \emph{Skills}, and \emph{Menu}. Top-right status pills display live \texttt{gp} (opens \emph{Tools}), \texttt{Mp} (opens \emph{Spells}), \texttt{Pry} (toggles \emph{Prayers} drawer), and \texttt{HP}.
+  \item \textbf{Bag (28 slots):} Context-sensitive left-click performs \emph{deposit} (when Personal Chest is open), \emph{eat}, \emph{bury bones}, \emph{soften clay} / \emph{tan cowhide}, \emph{light fire}, \emph{store rune}, \emph{store coins}, \emph{store tool}, \emph{equip}, or \emph{drop}. \texttt{Shift}-click and right-click always drop.
+  \item \textbf{Equipment (8 paper-doll slots):} \texttt{head}, \texttt{cape}, \texttt{necklace}, \texttt{chest}, \texttt{weapon}, \texttt{shield}, \texttt{legs}, and \texttt{ammo}. Two-handed weapons (\emph{bow}, \emph{battle\_axe}) displace an equipped shield. Every slot renders visibly in 3D (including staves and off-hand spellbooks). Equipping, unequipping, or displacing a weapon out of combat automatically clears \texttt{selectedSpell}.
+  \item \textbf{Tool Belt (9 slots):} Compact 4-column passive icon row (\texttt{wood\_axe}, \texttt{pickaxe}, \texttt{tinderbox}, \texttt{fishing\_rod}) above 5 inline actionable rows (\texttt{knife}$\to$\emph{Fletch}, \texttt{needle}$\to$\emph{Craft}, \texttt{chisel}$\to$\emph{Craft}, \texttt{rune\_pouch}$\to$\emph{Spells}, \texttt{coin\_pouch}$\to$\emph{Take}).
+  \item \textbf{Currency (\texttt{coins} \& Coin Pouch):} Single stackable currency stored off-bag in \texttt{player.coins} when \texttt{coin\_pouch} is on the tool belt. Ground \texttt{coins} auto-route to the pouch on pickup; manual \texttt{store\_coins} and \texttt{withdraw\_coins} commands move coins between Bag and pouch.
+  \item \textbf{Personal Chest \& Bank:} Courtyard \textbf{Personal Chest} $(18, 22)$ holds \texttt{chestCount * 16} unique stackable slots (default $16$). Courtyard \textbf{Bank Booth} $(19, 18)$ represents a $120$-slot vault kept locked (\texttt{bankUnlocked = false}) until coin-based unlock and upkeep are implemented in Phase~2.
+\end{itemize}
+
+\subsection{Magic, Mana \& Rune Pouch}
+Magic starts locked until the player speaks with \textbf{Mage Alaric} at $(14, 23)$, who grants a \texttt{wooden\_staff}, equips a \texttt{rune\_pouch} on the tool belt, and fills it with starter runes ($20$ air, $20$ water, $15$ earth, $15$ fire). Instead of Mind/Chaos runes, casting consumes \textbf{Mana} plus only the four elemental runes (\texttt{air\_rune}, \texttt{water\_rune}, \texttt{earth\_rune}, \texttt{fire\_rune}). Elemental staves (\texttt{staff\_of\_air/water/earth/fire}) supply infinite runes of their matching element. Rune consumption pulls from the \textbf{Rune Pouch} first before drawing from the Bag. Table~\ref{tab:spells} lists all 17 implemented spells.
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Implemented Spellbook (\texttt{SPELL\_DEFS} in \texttt{src/shared/magic.ts}).}
+  \label{tab:spells}
+  \begin{tabular}{@{}llcccp{4.6cm}@{}}
+    \toprule
+    \textbf{Spell} & \textbf{Tier} & \textbf{Req.\ Lvl} & \textbf{Mana} & \textbf{Max Hit / XP} & \textbf{Rune Cost} \\
+    \midrule
+    Home Teleport & Utility & 1 & 0 & --- & None ($15\text{\,s}$ cooldown) \\
+    \midrule
+    Wind Strike & Strike & 1 & 1 & 3 / 5.5 & $1$ Air \\
+    Water Strike & Strike & 5 & 1 & 5 / 7.5 & $1$ Water \\
+    Earth Strike & Strike & 9 & 1 & 6 / 9.5 & $1$ Earth \\
+    Fire Strike & Strike & 13 & 2 & 8 / 11.5 & $1$ Fire \\
+    Mud Strike & Strike & 16 & 2 & 9 / 13.0 & $1$ Water, $1$ Earth \\
+    Smoke Strike & Strike & 20 & 2 & 10 / 15.0 & $1$ Air, $1$ Fire \\
+    Storm Strike & Strike & 24 & 2 & 11 / 17.0 & $1$ Air, $1$ Water \\
+    Ice Strike & Strike & 28 & 3 & 13 / 20.0 & $4$ Water \\
+    \midrule
+    Wind Bolt & Bolt & 32 & 3 & 12 / 21.0 & $2$ Air \\
+    Water Bolt & Bolt & 36 & 3 & 14 / 23.5 & $2$ Water \\
+    Earth Bolt & Bolt & 40 & 3 & 15 / 26.0 & $2$ Earth \\
+    Fire Bolt & Bolt & 44 & 4 & 17 / 29.0 & $2$ Fire \\
+    Mud Bolt & Bolt & 48 & 4 & 18 / 32.0 & $2$ Water, $2$ Earth \\
+    Smoke Bolt & Bolt & 52 & 4 & 19 / 35.0 & $2$ Air, $2$ Fire \\
+    Storm Bolt & Bolt & 56 & 5 & 21 / 38.5 & $2$ Air, $2$ Water \\
+    Ice Bolt & Bolt & 60 & 5 & 23 / 42.0 & $8$ Water \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Pottery, Precious Metals \& Cooking Integration}
+The Crafting system connects Mining, Smithing, and Cooking through three sub-loops:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{Pottery:} Mine \texttt{clay} from riverbank deposits $\to$ soften into \texttt{soft\_clay} $\to$ shape at the \textbf{Potter's Wheel} $(12, 20)$ into \texttt{unfired\_pot}, \texttt{unfired\_jar}, \texttt{unfired\_pie\_dish}, or \texttt{unfired\_bowl} $\to$ fire in the courtyard \textbf{Furnace} $(13, 18)$ using $1$ fuel.
+  \item \textbf{Pottery Dishes:} Combine raw food with fired vessels at any fire or campfire (Table~\ref{tab:pottery}). Eating a finished dish automatically returns the empty vessel (\texttt{returnsItemId}) to the player's bag.
+  \item \textbf{Precious Metals \& Jewelry:} Mine \texttt{silver\_rock} (Mining Lvl 20) and \texttt{gold\_rock} (Mining Lvl 40), smelt into \texttt{silver\_bar} (Smithing Lvl 20, $5$ fuel) and \texttt{gold\_bar} (Smithing Lvl 40, $8$ fuel), and combine with cut gems (\texttt{sapphire}, \texttt{emerald}, \texttt{ruby}) to craft stat-boosting amulets.
+\end{enumerate}
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Pottery vessels and upgraded vessel-based Cooking recipes.}
+  \label{tab:pottery}
+  \begin{tabular}{@{}lccccp{6.2cm}@{}}
+    \toprule
+    \textbf{Dish} & \textbf{Vessel} & \textbf{Raw Item} & \textbf{Cook Lvl} & \textbf{XP} & \textbf{Effect on Eat} \\
+    \midrule
+    Pickled shrimp & Jar & Raw shrimp & 10 & 42 & $+6$\,HP, returns \texttt{jar} \\
+    Chicken stew & Bowl & Raw chicken & 12 & 48 & $+7$\,HP, returns \texttt{bowl} \\
+    Meat pie & Pie dish & Raw meat & 15 & 60 & $+8$\,HP, returns \texttt{pie\_dish} \\
+    Fish stew & Bowl & Raw trout & 20 & 75 & $+9$\,HP, returns \texttt{bowl} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+\section{Mathematical Formulas \& Mechanics}
+% -----------------------------------------------------------------------------
+This section documents every exact mathematical formula implemented in \texttt{src/shared/data.ts}, \texttt{src/shared/magic.ts}, and \texttt{src/sim/simulation.ts}.
+
+\subsection{Experience Curve \& Level Derivation}
+Cumulative experience required to reach level $L \in \{1, \dots, 99\}$ follows the standard OSRS exponential formula:
+\begin{equation}
+  \text{XP}(L) = \left\lfloor \frac{1}{4} \sum_{\ell=1}^{L-1} \left\lfloor \ell + 300 \cdot 2^{\ell / 7} \right\rfloor \right\rfloor
+\end{equation}
+The player's current level is the largest $L \in [1, 99]$ satisfying $\text{xp} \ge \text{XP}(L)$. Reference thresholds include $\text{XP}(1) = 0$, $\text{XP}(2) = 83$, $\text{XP}(10) = 1{,}154$ (starting Hitpoints), and $\text{XP}(99) = 13{,}034{,}431$.
+
+\subsection{Maximum Mana \& Level-Scaled Regeneration (Option A)}
+Maximum Mana scales with Magic level and equipped gear \texttt{manaBonus} ($B_{\text{mana}}$):
+\begin{equation}
+  M_{\max} = 10 + \left\lceil \frac{\max(1, L_{\text{magic}})}{5} \right\rceil + \max(0, B_{\text{mana}})
+\end{equation}
+Both Health and Mana regeneration scale with their respective skill levels (tick intervals in $600\text{\,ms}$ ticks):
+\begin{align}
+  \Delta t_{\text{HP}} &= \max\!\left(4,\; \operatorname{round}\!\left(20 - \frac{\max(1, L_{\text{HP}})}{7}\right)\right) && \text{(out of combat; $19$ ticks at Lvl 10, $6$ at Lvl 99)}, \\
+  \Delta t_{\text{MP}} &= \max\!\left(3,\; \operatorname{round}\!\left(12 - \frac{\max(1, L_{\text{magic}})}{12}\right)\right) && \text{(continuous once unlocked; $12$ ticks at Lvl 1, $4$ at Lvl 99)}.
+\end{align}
+Praying at the courtyard Altar $(16, 22)$ immediately restores both Prayer points and Mana to their maximum values.
+
+\subsection{Gathering Success Probability}
+Woodcutting, Mining, and Fishing all evaluate harvest rolls every $4$ ticks ($2.4\text{\,s}$). For a node with required level $L_{\text{req}}$, base chance $p_0$, per-level scaling $\delta_L$, player skill level $L$, and best usable tool bonus $b_{\text{tool}}$ (scanned across Tool Belt $\to$ Equipped Weapon $\to$ Inventory):
+\begin{equation}
+  p_{\text{harvest}} = \min\!\left(0.95,\; p_0 + \max(0,\, L - L_{\text{req}}) \cdot \delta_L + b_{\text{tool}}\right)
+\end{equation}
+Tool bonuses scale monotonically by metal tier (Table~\ref{tab:tiers}). Mining non-clay metal ore rocks additionally performs an independent $8\%$ roll for an uncut gem: $60\%$ Sapphire, $30\%$ Emerald, and $10\%$ Ruby.
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Canonical metal tier progression (\texttt{METAL\_TIERS} in \texttt{src/shared/equipment.ts}).}
+  \label{tab:tiers}
+  \begin{tabular}{@{}lcccccc@{}}
+    \toprule
+    \textbf{Metal Tier} & \textbf{Req.\ Lvl} & \textbf{Tool Bonus} & \textbf{Atk} & \textbf{Str} & \textbf{Def Base} & \textbf{Smelt Fuel} \\
+    \midrule
+    Copper & 1 & $+0\%$ & 3 & 3 & 5 & 2 \\
+    Bronze & 5 & $+4\%$ & 6 & 5 & 8 & 3 \\
+    Iron & 15 & $+8\%$ & 10 & 9 & 13 & 4 \\
+    Steel & 30 & $+13\%$ & 15 & 14 & 19 & 6 \\
+    Dwarven Steel & 45 & $+18\%$ & 22 & 20 & 27 & 9 \\
+    Mithril & 60 & $+24\%$ & 30 & 28 & 36 & 12 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Armor Defence Bonus Derivation}
+Generated metal armor pieces derive their Defence bonus from the tier's base defence value $d$:
+\begin{align}
+  d_{\text{helmet}}    &= \max\!\left(2,\; \lfloor 0.70 \cdot d \rfloor\right) &
+  d_{\text{platelegs}} &= \max\!\left(3,\; \lfloor 1.15 \cdot d \rfloor\right) &
+  d_{\text{platebody}} &= \max\!\left(4,\; \lfloor 1.60 \cdot d \rfloor\right)
+\end{align}
+
+\subsection{Cooking Burn Chance}
+Standard campfire/ground-fire cooking recipes (excluding pottery dishes, which succeed deterministically once ingredients are present) compute burn probability as:
+\begin{equation}
+  p_{\text{burn}} = \max\!\left(0,\; b_0 - 0.015 \cdot \max(0,\, L_{\text{cook}} - L_{\text{req}})\right)
+\end{equation}
+where $b_0$ is the recipe's base burn chance ($0.22$--$0.28$). On failure, the raw item converts into \texttt{burnt\_food} and awards $0$ XP.
+
+\subsection{Combat Hit Chance, Maximum Hit \& Damage}
+Player attacks operate on a $4$-tick cooldown ($2.4\text{\,s}$), or $5$ ticks ($3.0\text{\,s}$) for two-handed battle axes. Attack range is $1$ tile (melee) or $6$ tiles (bow or autocast Magic spell). Let $E_{\text{atk}}, E_{\text{str}}, E_{\text{rng}}, E_{\text{mag}}, E_{\text{def}}$ denote summed equipment bonuses across all 8 worn slots, and let prayer multipliers be:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item $m_{\text{atk}} = 1.15$ if \emph{Clarity of Thought} is active (melee only), else $1.0$.
+  \item $m_{\text{str}} = 1.15$ if \emph{Burst of Strength} is active (melee only), else $1.0$.
+  \item $m_{\text{def}} = 1.15$ if \emph{Thick Skin} is active, else $1.0$.
+\end{itemize}
+
+\paragraph{Melee \& Ranged Accuracy and Hit Chance.}
+Define the effective accuracy rating $A$:
+\begin{equation}
+  A = \begin{cases}
+    L_{\text{ranged}} + 0.5 \cdot E_{\text{rng}}, & \text{if wielding a bow,} \\
+    \left(L_{\text{attack}} + 0.5 \cdot E_{\text{atk}}\right) \cdot m_{\text{atk}}, & \text{otherwise (melee).}
+  \end{cases}
+\end{equation}
+Against a creature with defence level $D_{\text{npc}}$, hit probability is clamped to $[0.25, 0.92]$:
+\begin{equation}
+  P_{\text{hit}} = \operatorname{clamp}\!\left(\frac{A}{A + D_{\text{npc}}},\; 0.25,\; 0.92\right)
+\end{equation}
+
+\paragraph{Magic Accuracy, Hit Chance \& Maximum Hit.}
+For an active combat spell with base max hit $H_{\text{spell}}$ and base XP $\text{XP}_{\text{spell}}$:
+\begin{align}
+  A_{\text{mag}} &= L_{\text{magic}} + 0.8 \cdot E_{\text{mag}} + 4, &
+  D_{\text{mag}} &= 1.4 \cdot \max(1, D_{\text{npc}}) + 2, \\
+  P_{\text{mag hit}} &= \operatorname{clamp}\!\left(\frac{A_{\text{mag}}}{A_{\text{mag}} + D_{\text{mag}}} + 0.15,\; 0.15,\; 0.95\right), &
+  H_{\max,\text{mag}} &= H_{\text{spell}} + \left\lfloor \frac{\max(0, E_{\text{mag}})}{5} \right\rfloor.
+\end{align}
+
+\paragraph{Melee \& Ranged Maximum Hit and Damage Roll.}
+When a uniform roll $u \in [0, 1)$ satisfies $u \le P_{\text{hit}}$, maximum hit $H_{\max}$ and realized damage $\text{dmg}$ are:
+\begin{align}
+  H_{\max} &= \begin{cases}
+    \max\!\left(1,\; \left\lfloor 1 + 0.25\,L_{\text{ranged}} + 0.25\,E_{\text{rng}} \right\rfloor\right), & \text{ranged,} \\
+    \max\!\left(1,\; \left\lfloor \left(1 + 0.25\,L_{\text{strength}} + 0.22\,E_{\text{str}}\right) \cdot m_{\text{str}} \right\rfloor\right), & \text{melee,}
+  \end{cases} \\
+  \text{dmg} &\sim \operatorname{Uniform}\!\left\{1, 2, \dots, H_{\max}\right\}
+\end{align}
+On a miss, $\text{dmg} = 0$.
+
+\paragraph{Combat Experience Grants.}
+For Magic, casting awards $\text{XP}_{\text{spell}}$ plus $2 \cdot \text{dmg}$ Magic XP when $\text{dmg} > 0$. For all styles, whenever $\text{dmg} > 0$:
+\begin{align}
+  \Delta\text{XP}_{\text{ranged}} &= 4 \cdot \text{dmg} \quad (\text{bow}), &
+  \Delta\text{XP}_{\text{attack}} &= \Delta\text{XP}_{\text{strength}} = 2 \cdot \text{dmg} \quad (\text{melee}), \\
+  \Delta\text{XP}_{\text{hitpoints}} &= \max\!\left(1,\; \operatorname{round}(1.33 \cdot \text{dmg})\right).
+\end{align}
+
+\paragraph{Enemy Retaliation \& Mitigation.}
+Adjacent creatures retaliate in melee every $4$ ticks ($2.4\text{\,s}$). With player defence rating $R_{\text{def}} = (L_{\text{defence}} + 0.45 \cdot E_{\text{def}}) \cdot m_{\text{def}}$, enemy hit chance is clamped to $[0.18, 0.75]$:
+\begin{equation}
+  P_{\text{npc hit}} = \operatorname{clamp}\!\left(\frac{4}{4 + R_{\text{def}}},\; 0.18,\; 0.75\right)
+\end{equation}
+On a successful enemy hit, raw damage is sampled uniformly from $\{1, \dots, H_{\text{npc}}\}$, halved ($\lfloor \text{dmg}/2 \rfloor$) when \emph{Protect from Melee} is active, and grants $2 \cdot \text{dmg}$ Defence XP.
+
+\subsection{Prayer Drain Mechanics}
+Each active prayer contributes a fractional drain rate $r_i$ per tick (Table~\ref{tab:prayers}). A floating-point accumulator tracks partial drain:
+\begin{equation}
+  a_{t} = a_{t-1} + \sum_{i \in \mathcal{P}_{\text{active}}} r_i
+\end{equation}
+Whenever $a_t \ge 1$, the player loses $\lfloor a_t \rfloor$ Prayer points and $a_t$ is decremented accordingly. Reaching $0$ points clears $\mathcal{P}_{\text{active}}$. Praying at the courtyard Altar $(16, 22)$ restores Prayer points to $L_{\text{prayer}}$, restores Mana to $M_{\max}$, and resets the accumulator.
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Implemented prayers (\texttt{PRAYER\_DEFS} in \texttt{src/shared/prayer.ts}).}
+  \label{tab:prayers}
+  \begin{tabular}{@{}lccl@{}}
+    \toprule
+    \textbf{Prayer} & \textbf{Req.\ Lvl} & \textbf{Drain / Tick} & \textbf{Combat Modifier} \\
+    \midrule
+    Thick Skin & 1 & $0.15$ & $+15\%$ Defence rating ($m_{\text{def}} = 1.15$) \\
+    Burst of Strength & 4 & $0.15$ & $+15\%$ melee max hit ($m_{\text{str}} = 1.15$) \\
+    Clarity of Thought & 7 & $0.15$ & $+15\%$ melee accuracy ($m_{\text{atk}} = 1.15$) \\
+    Protect from Melee & 15 & $0.35$ & $50\%$ incoming melee damage reduction \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+\section{World Design, Open-World Streaming \& Regions}
+% -----------------------------------------------------------------------------
+The game runs on a deterministic \textbf{$10 \times 10$ chunk ($400 \times 400$ tile)} world (\texttt{seed = 2032}) streamed via a sliding \textbf{$3 \times 3$ active neighborhood} (\texttt{WorldStream}). Legacy single-chunk saves ($0..39$) automatically migrate by offsetting $(+280, +320)$ into Starter Town chunk $(7, 8)$. A circular \textbf{2D click-to-walk Minimap} ($61 \times 61$ tile window) displays live terrain, structures, NPCs (gold), and creatures (red).
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Implemented Phase 2 world regions (\texttt{seed = 2032}, \texttt{src/sim/worldMap.ts}).}
+  \label{tab:landmarks}
+  \begin{tabular}{@{}llp{7.6cm}@{}}
+    \toprule
+    \textbf{Region} & \textbf{Chunks $(c_x, c_z)$} & \textbf{Key Contents} \\
+    \midrule
+    Starter Town & $(7, 8)$ (spawn $(298,340)$) & 8 standalone buildings with auto-hiding pitched roofs (\emph{tile}, \emph{slate}, \emph{thatch}) \& hanging doorway lanterns, 4 street lanterns, Town Well (softens clay), Campfire, Altar, 10 NPCs, General Store (\emph{Mara}), Bank ($100\text{\,gp}$ unlock), Personal Chest ($50\times\text{count\,gp}$ expansion). \\
+    Local Farm & $(7..8, 5..6)$ & Grain Mill (\texttt{wheat}$\to$\texttt{flour}, $+5$ Cooking XP), fenced Wheat Field, fenced Chicken Coop (6 chickens, thatch roof), fenced Cow Pasture (6 Cows). \\
+    Monster Forest & $(0..3, 2..9)$ & Tiered dense forest (\emph{Pine}--\emph{Yew}) with winding trails, \emph{Giant rats}, \emph{Goblins}, \emph{Forest wolves} (Lvl 8), and \emph{Skeletons} (Lvl 12, \texttt{big\_bones}). \\
+    Mine Cave & $(1..2, 4..5)$ & Organic walled cavern inside the Monster Forest with guide lanterns, tiered ores (\emph{Copper}/\emph{Tin}/\emph{Iron}/\emph{Coal} $\to$ \emph{Silver}/\emph{Gold}/\emph{Mithril}), and \emph{Rock golems} (Lvl 18). \\
+    Capital City / Sea & $(3..5,0..2)$, $(7..9,0..3)$ & Walled stone city grid \& King's Castle keep (top center), Northern Sea bay with connected river estuary \& Royal Port pier (top right) --- ready for Phase 2.5 detailing. \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Creatures, Combat Stats \& Loot Tables}
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Implemented combat creatures (\texttt{NPC\_DEFS} in \texttt{src/shared/npcs.ts}).}
+  \label{tab:npcs}
+  \begin{tabular}{@{}lccccp{6.6cm}@{}}
+    \toprule
+    \textbf{Creature} & \textbf{Combat} & \textbf{Max HP} & \textbf{Max Hit} & \textbf{Def Lvl} & \textbf{Drops (Chance)} \\
+    \midrule
+    Chicken & 1 & 5 & 1 & 1 & Bones (100\%), Raw chicken (75\%), Coins $\times 2$ (50\%), Air rune $\times 3$ (35\%) \\
+    Cow & 2 & 8 & 1 & 1 & Bones (100\%), Cowhide (100\%), Raw meat (80\%), Coins $\times 3$ (35\%) \\
+    Giant rat & 3 & 10 & 2 & 2 & Bones (100\%), Coins $\times 5$ (65\%), Raw meat (65\%), Cowhide (40\%), Water rune $\times 3$ (35\%), Earth rune $\times 3$ (30\%), Bone amulet (25\%), Novice tome (10\%) \\
+    Goblin & 5 & 16 & 3 & 4 & Bones (100\%), Coins $\times 12$ (80\%), Copper ore (35\%), Fire rune $\times 4$ (35\%), Air rune $\times 4$ (30\%), Arrowtips $\times 5$ (30\%), Traveler's cape (25\%), Wizard hat (12\%) \\
+    Forest wolf & 8 & 22 & 4 & 5 & Bones (100\%), Coins $\times 18$ (75\%), Raw meat (70\%), Earth rune $\times 4$ (30\%), Iron arrowtips $\times 5$ (25\%) \\
+    Skeleton & 12 & 30 & 5 & 7 & Big bones (100\%), Coins $\times 26$ (85\%), Iron ore (30\%), Fire rune $\times 5$ (35\%), Water rune $\times 5$ (30\%), Scholar's grimoire (8\%) \\
+    Rock golem & 18 & 44 & 7 & 12 & Big bones (100\%), Coins $\times 42$ (90\%), Coal ore (45\%), Silver ore (35\%), Gold ore (20\%), Uncut ruby (15\%), Mithril ore (15\%) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% -----------------------------------------------------------------------------
+\section{Verification, Trade-offs \& Phase 2 Roadmap}
+% -----------------------------------------------------------------------------
+\subsection{Automated Verification}
+All core subsystems are exercised by 66 automated tests in 18 suites running natively via \texttt{node --test tests/*.test.ts} ($\approx 370\text{\,ms}$ execution time), covering:
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+  \item XP curve round-tripping for every integer level $1 \dots 99$, plus Option~A HP/Mana regen curves.
+  \item BFS pathfinding, obstacle routing, and diagonal corner-cutting prevention.
+  \item Determinism (\texttt{seed = 2032}), spawn walkability, riverbank clay/fishing placement, and NPC spawns.
+  \item End-to-end Firemaking, Prayer drain/altar recharge, Crafting/Pottery vessel return, Silver amulet assembly, Magic unlock / Rune Pouch / Staff of Air / weapon-switch spell reset / Home Teleport, Personal Chest ($16$-slot cap, stacking, \texttt{chestCount} expansion), locked Bank isolation, Coin Pouch store/withdraw/auto-collect, 2H shield displacement, Defence armor gating, and legacy save migration.
+\end{itemize}
+
+\subsection{Key Architectural Trade-offs}
+\begin{itemize}[leftmargin=1.4em,itemsep=2pt]
+  \item \textbf{Single-player local transport vs.\ multiplayer readiness:} Running \texttt{GameSimulation} in-browser eliminates deployment complexity today while preserving a JSON-serializable command/snapshot interface for WebSocket hosting later.
+  \item \textbf{Procedural SVG icons \& flat-shaded Three.js meshes vs.\ raster assets:} Generating item/skill icons and low-poly meshes parametrically keeps bundle size compact ($\approx 691\text{\,kB}$ JS) and guarantees instant consistency across all 6 material tiers, at the cost of lower visual fidelity than hand-authored textures.
+  \item \textbf{Clamped combat hit curves vs.\ pure OSRS rolls:} Clamping hit chance to $[0.25, 0.92]$ (melee/ranged), $[0.15, 0.95]$ (magic), and $[0.18, 0.75]$ (enemy) prevents frustrating miss streaks in early solo play while retaining meaningful gear and prayer scaling.
+  \item \textbf{Mana + 4 elemental runes vs.\ Mind/Chaos runes:} Consolidating spell costs around a regenerating Mana pool simplifies inventory management and rewards Magic-level progression and Magic gear (\texttt{manaBonus}) while keeping elemental rune gathering/drops meaningful.
+\end{itemize}
+
+\subsection{Phase 2 Development Roadmap --- World Building \& Economy}
+With \textbf{Phase 1} complete, \textbf{Phase 2} transitions from core mechanics to structured world design across four primary zones (Table~\ref{tab:phase2}):
+
+\begin{table}[h!]
+  \centering
+  \small
+  \caption{Phase 2 primary development milestones.}
+  \label{tab:phase2}
+  \begin{tabular}{@{}lp{10.6cm}@{}}
+    \toprule
+    \textbf{Zone} & \textbf{Planned Scope \& Economy Integration} \\
+    \midrule
+    Starter Town & Cobblestone plaza, timber-framed buildings (Smithy, Potter's Shed, Bank Hall, Arcane Sanctuary, Storage Shed), walls/fences, lanterns, General Store / Rune Shop NPC, purchasable extra Personal Chests (\texttt{chestCount++}), and coin-based Bank unlock (\texttt{bankUnlocked = true}). \\
+    Local Farm & Fenced farmland with farmhouse/barn, water well (softening clay / cooking), chicken coop, cow pasture (steady \texttt{cowhide}, \texttt{raw\_meat}, \texttt{bones}), and visual crop fields / hay bales. \\
+    Monster Forest & Dense wooded zone with winding dirt paths, higher-tier trees (\emph{Oak}--\emph{Yew}), clearings, and tiered combat encounters (goblins, giant rats, and new monsters dropping \texttt{big\_bones} and mid-tier coins/runes/gear). \\
+    Mine & Dedicated quarry/cavern entrance with mine cart tracks, lanterns, and tiered ore veins (\emph{Copper}/\emph{Tin}/\emph{Iron} $\to$ \emph{Silver}/\emph{Coal} $\to$ \emph{Gold}/\emph{Mithril}). \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Supporting Backlog (Phase 2.5 / Polish)}
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+  \item \textbf{World Sizing \& Multi-Zone Layout:} Evaluate expanding \texttt{CHUNK\_SIZE} (e.g., $64\times 64$ or $80\times 80$) versus connected chunks with transition portals.
+  \item \textbf{Hit-splats \& 2D Minimap:} Floating damage/heal/splash numbers in combat and a corner \texttt{<canvas>} minimap showing roads, buildings, NPCs, creatures, and stations.
+  \item \textbf{Utility \& Skilling Magic:} \emph{Superheat Item} (smelt ore in Bag without Furnace) and \emph{Enchant Jewellery} (synergy with sapphire/emerald/ruby amulets).
+  \item \textbf{Multiplayer Transport:} WebSocket server hosting the shared \texttt{GameSimulation} loop.
+\end{enumerate}
+
+\end{document}
