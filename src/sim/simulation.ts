@@ -2070,6 +2070,20 @@ export class GameSimulation {
         break;
       }
 
+      case "set_name": {
+        if ("name" in cmd) {
+          const clean = cmd.name
+            .trim()
+            .replace(/[^a-zA-Z0-9 _-]/g, "")
+            .slice(0, 18);
+          if (clean.length > 0) {
+            (this.player as { name: string }).name = clean;
+            this.pushEvent("info", `Player name set to ${clean}.`);
+          }
+        }
+        break;
+      }
+
       case "reset_player":
         break;
     }

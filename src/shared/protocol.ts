@@ -85,6 +85,7 @@ export type ClientCommand =
   | { readonly type: "eat_item"; readonly slotIndex: number }
   | { readonly type: "drop_item"; readonly slotIndex: number }
   | { readonly type: "chat_say"; readonly message: string }
+  | { readonly type: "set_name"; readonly name: string }
   | { readonly type: "reset_player" }
   | { readonly type: "load_save"; readonly save: SavedGameState };
 

@@ -2352,8 +2352,14 @@ export class GameRenderer {
 
     for (const other of others) {
       let group = this.remotePlayerVisuals.get(other.id);
+      if (group && group.userData.name !== other.name) {
+        this.remotePlayerGroup.remove(group);
+        this.remotePlayerVisuals.delete(other.id);
+        group = undefined;
+      }
       if (!group) {
         group = this.createRemotePlayerVisual(other.name);
+        group.userData.name = other.name;
         this.remotePlayerGroup.add(group);
         this.remotePlayerVisuals.set(other.id, group);
       }
@@ -2806,6 +2812,10 @@ export class GameRenderer {
   };
 
   private handleKeyDown = (event: KeyboardEvent): void => {
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") {
+      return;
+    }
     this.keysDown.add(event.code);
   };
 

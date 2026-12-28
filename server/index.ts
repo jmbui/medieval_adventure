@@ -146,6 +146,20 @@ function handleClientMessage(session: ClientSession, raw: string): void {
     return;
   }
 
+  if (msg.type === "set_name") {
+    const cleanName = String(msg.name ?? "")
+      .trim()
+      .replace(/[^a-zA-Z0-9 _-]/g, "")
+      .slice(0, 18);
+    if (cleanName.length > 0 && cleanName !== session.name) {
+      const oldName = session.name;
+      session.name = cleanName;
+      session.sim.enqueueCommand({ type: "set_name", name: cleanName });
+      broadcastEvent(`${oldName} is now known as ${cleanName}.`);
+    }
+    return;
+  }
+
   if (msg.type === "chat_say") {
     const text = String(msg.message ?? "").trim().slice(0, 140);
     if (text.length > 0) {

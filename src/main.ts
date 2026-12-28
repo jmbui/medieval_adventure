@@ -17,7 +17,8 @@ function bootstrap(): void {
   const params = new URLSearchParams(window.location.search);
   const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
   const serverUrl = params.get("server") || metaEnv?.VITE_WS_URL;
-  const playerName = params.get("name")?.trim() || "Adventurer";
+  const savedName = window.localStorage.getItem("osrs_player_name")?.trim();
+  const playerName = params.get("name")?.trim() || savedName || "Adventurer";
 
   const transport: IGameTransport = serverUrl
     ? new WebSocketTransport(serverUrl, playerName)

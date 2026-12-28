@@ -263,6 +263,10 @@ export class GameHud {
           <button class="hud-icon-btn" id="btn-chat-toggle" type="button" title="Collapse / expand chat">−</button>
         </div>
         <div class="hud-chat-log" id="hud-chat-log"></div>
+        <form class="hud-chat-form" id="hud-chat-form">
+          <input id="hud-chat-input" type="text" maxlength="140" placeholder="Say something..." autocomplete="off" />
+          <button type="submit">Send</button>
+        </form>
       </section>
 
       <aside class="hud-sidebar">
@@ -341,6 +345,13 @@ export class GameHud {
             <div class="hud-pane-header">
               <span>Menu &amp; Controls</span>
             </div>
+            <form class="hud-name-form" id="hud-name-form">
+              <label for="hud-name-input">Player Name</label>
+              <div class="hud-name-row">
+                <input id="hud-name-input" type="text" maxlength="18" placeholder="Adventurer" autocomplete="off" />
+                <button type="submit">Set</button>
+              </div>
+            </form>
             <div class="hud-actions">
               <button id="btn-save" type="button">Save Game</button>
               <button id="btn-export" type="button">Export JSON</button>
@@ -450,6 +461,38 @@ export class GameHud {
       .addEventListener("click", () => this.callbacks.onExport());
     this.root.querySelector("#btn-reset")!.addEventListener("click", () => {
       this.callbacks.onCommand({ type: "reset_player" });
+    });
+
+    const chatForm = this.root.querySelector("#hud-chat-form") as HTMLFormElement;
+    const chatInput = this.root.querySelector("#hud-chat-input") as HTMLInputElement;
+    chatForm.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      const message = chatInput.value.trim();
+      if (message.length > 0) {
+        this.callbacks.onCommand({ type: "chat_say", message });
+        chatInput.value = "";
+      }
+      chatInput.blur();
+    });
+
+    const nameForm = this.root.querySelector("#hud-name-form") as HTMLFormElement;
+    const nameInput = this.root.querySelector("#hud-name-input") as HTMLInputElement;
+    const savedName = window.localStorage.getItem("osrs_player_name");
+    if (savedName) {
+      nameInput.value = savedName;
+    }
+    nameForm.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      const clean = nameInput.value
+        .trim()
+        .replace(/[^a-zA-Z0-9 _-]/g, "")
+        .slice(0, 18);
+      if (clean.length > 0) {
+        nameInput.value = clean;
+        window.localStorage.setItem("osrs_player_name", clean);
+        this.callbacks.onCommand({ type: "set_name", name: clean });
+      }
+      nameInput.blur();
     });
 
     this.appendEvents([
