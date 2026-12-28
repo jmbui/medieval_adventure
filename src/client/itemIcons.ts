@@ -185,6 +185,14 @@ export function renderItemIconSvg(itemId: ItemId): string {
         <path d="M10.6 14.2 L17.6 7.2" stroke="${accent}" stroke-width="0.9"/>
       </svg>`;
 
+    case "mace":
+      return `<svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M5 19 L14 10" stroke="#6b4527" stroke-width="2.7" stroke-linecap="round"/>
+        <circle cx="16.2" cy="7.8" r="4.1" fill="${color}" stroke="#221912" stroke-width="1.2"/>
+        <path d="M16.2 2.4 L17.1 5 M21.6 7.8 L19 8.7 M12.2 3.8 L14 5.8 M20.2 11.8 L18.2 9.8" stroke="${accent}" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="15.2" cy="6.8" r="1.2" fill="${accent}" opacity="0.7"/>
+      </svg>`;
+
     case "battle_axe":
       return `<svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M5 19 L17 7" stroke="#5e3d24" stroke-width="2.6" stroke-linecap="round"/>

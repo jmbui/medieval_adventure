@@ -10,6 +10,8 @@ import {
   CHEST_SLOTS_PER_CHEST,
   EXTRA_CHEST_BASE_COST,
   ITEM_DEFS,
+  computeCombatLevel,
+  getThreatColor,
   xpForLevel
 } from "../shared/data.ts";
 import { EQUIPMENT_SLOTS, METAL_TIERS, WOOD_TIERS } from "../shared/equipment.ts";
@@ -524,6 +526,14 @@ export class GameHud {
       return;
     }
     this.hoverEl.style.display = "block";
+    const match = label.match(/^(.*)\(Lvl (\d+)\)(.*)$/);
+    if (match && this.lastSnapshot) {
+      const playerCmb = computeCombatLevel(this.lastSnapshot.player.skills);
+      const enemyCmb = Number(match[2]);
+      const color = getThreatColor(playerCmb, enemyCmb);
+      this.hoverEl.innerHTML = `${match[1]}<span style="color:${color};font-weight:700">(Lvl ${enemyCmb})</span>${match[3]}`;
+      return;
+    }
     this.hoverEl.textContent = label;
   }
 
@@ -574,7 +584,8 @@ export class GameHud {
 
     if (this.activeTab === "skills") {
       const totalLevel = SKILL_META.reduce((sum, s) => sum + p.skills[s.id].level, 0);
-      this.totalLevelEl.textContent = `Total ${totalLevel}`;
+      const combatLevel = computeCombatLevel(p.skills);
+      this.totalLevelEl.textContent = `Cmb ${combatLevel} • Total ${totalLevel}`;
 
       const skillTiles = SKILL_META.map(({ id, label }) => {
         const skill = p.skills[id];

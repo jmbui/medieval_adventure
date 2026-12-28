@@ -1351,6 +1351,42 @@ export function levelForXp(xp: number): number {
 }
 
 /**
+ * Compute the player's OSRS-style Combat Level (3..126).
+ */
+export function computeCombatLevel(skills: {
+  readonly attack: { readonly level: number };
+  readonly strength: { readonly level: number };
+  readonly defence: { readonly level: number };
+  readonly hitpoints: { readonly level: number };
+  readonly prayer: { readonly level: number };
+  readonly ranged: { readonly level: number };
+  readonly magic: { readonly level: number };
+}): number {
+  const base =
+    0.25 *
+    (skills.defence.level + skills.hitpoints.level + Math.floor(skills.prayer.level / 2));
+  const melee = 0.325 * (skills.attack.level + skills.strength.level);
+  const ranged = 0.325 * Math.floor(skills.ranged.level * 1.5);
+  const magic = 0.325 * Math.floor(skills.magic.level * 1.5);
+  return Math.max(3, Math.floor(base + Math.max(melee, ranged, magic)));
+}
+
+/**
+ * Return the classic OSRS threat-level hex color for an enemy relative to the
+ * player's current combat level.
+ */
+export function getThreatColor(playerCombatLevel: number, enemyCombatLevel: number): string {
+  const diff = enemyCombatLevel - playerCombatLevel;
+  if (diff <= -10) return "#22d645";
+  if (diff <= -4) return "#7ee830";
+  if (diff <= -1) return "#c8f030";
+  if (diff === 0) return "#ffd93b";
+  if (diff <= 3) return "#ffa226";
+  if (diff <= 6) return "#ff6426";
+  return "#ff2c2c";
+}
+
+/**
  * Compute the tick interval between +1 HP regenerations (out of combat).
  * Scales from 19 ticks (Lvl 10) down to 6 ticks (Lvl 99), floored at 4 ticks.
  *

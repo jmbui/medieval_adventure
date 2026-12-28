@@ -22,7 +22,9 @@ import {
   ITEM_DEFS,
   TICK_MS,
   WORLD_OBJECT_DEFS,
+  computeCombatLevel,
   computeHpRegenIntervalTicks,
+  getThreatColor,
   levelForXp,
   xpForLevel
 } from "../src/shared/data.ts";
@@ -85,13 +87,13 @@ describe("shared data & XP curve", () => {
 });
 
 describe("equipment generation", () => {
-  it("generates all 108 metal and wood equipment definitions", () => {
+  it("generates all 114 metal and wood equipment definitions", () => {
     const defs = buildEquipmentDefs();
-    // 6 metals * 10 items (pickaxe, axe, knife, sword, battle_axe, battle_shield, kite_shield, helmet, platelegs, platebody) = 60
+    // 6 metals * 11 items (pickaxe, axe, knife, sword, mace, battle_axe, battle_shield, kite_shield, helmet, platelegs, platebody) = 66
     // 6 woods * 2 items (round_shield, bow) = 12
     // 6 woods * 6 metals arrows = 36
-    // Total = 108
-    assert.equal(Object.keys(defs).length, 108);
+    // Total = 114
+    assert.equal(Object.keys(defs).length, 114);
   });
 
   it("marks bows and battle axes as two-handed weapons", () => {
@@ -206,7 +208,7 @@ describe("crafting & NPC recipe integrity", () => {
   });
 
   it("defines valid anvil forging recipes including 1 bar -> 15 arrowtips and armor", () => {
-    assert.equal(FORGING_RECIPES.length, METAL_TIERS.length * 11);
+    assert.equal(FORGING_RECIPES.length, METAL_TIERS.length * 12);
     for (const recipe of FORGING_RECIPES) {
       assert.ok(ITEM_DEFS[recipe.outputItemId], `missing output ${recipe.outputItemId}`);
       assert.ok(ITEM_DEFS[recipe.barId], `missing bar ${recipe.barId}`);
@@ -307,5 +309,33 @@ describe("crafting & NPC recipe integrity", () => {
     assert.ok(NPC_DEFS.chicken.drops?.some((d) => d.itemId === "coins"));
     assert.ok(NPC_DEFS.giant_rat.drops?.some((d) => d.itemId === "coins"));
     assert.ok(NPC_DEFS.goblin.drops?.some((d) => d.itemId === "coins"));
+  });
+
+  it("computes player combat level and OSRS threat colors", () => {
+    const starter = computeCombatLevel({
+      attack: { level: 1 },
+      strength: { level: 1 },
+      defence: { level: 1 },
+      hitpoints: { level: 10 },
+      prayer: { level: 1 },
+      ranged: { level: 1 },
+      magic: { level: 1 }
+    });
+    assert.equal(starter, 3);
+
+    const mid = computeCombatLevel({
+      attack: { level: 30 },
+      strength: { level: 30 },
+      defence: { level: 30 },
+      hitpoints: { level: 30 },
+      prayer: { level: 15 },
+      ranged: { level: 1 },
+      magic: { level: 1 }
+    });
+    assert.equal(mid, 36);
+
+    assert.equal(getThreatColor(3, 3), "#ffd93b"); // equal -> yellow
+    assert.equal(getThreatColor(3, 12), "#ff2c2c"); // deadly -> red
+    assert.equal(getThreatColor(20, 5), "#22d645"); // trivial -> green
   });
 });

@@ -265,6 +265,25 @@ export function buildEquipmentDefs(): Partial<Record<ItemId, ItemDef>> {
       }
     };
 
+    const maceId = `${metal.id}_mace` as ItemId;
+    defs[maceId] = {
+      id: maceId,
+      name: `${metal.label} mace`,
+      description: `A heavy flanged one-handed mace forged from ${metal.label.toLowerCase()}.`,
+      category: "mace",
+      color: metal.color,
+      accentColor: metal.accentColor,
+      metalMaterial: metal.id,
+      tier: metal.tier,
+      requiredLevel: metal.requiredLevel,
+      equipSlot: "weapon",
+      stats: {
+        attackBonus: Math.max(1, Math.floor(metal.attackBonus * 0.85)),
+        strengthBonus: Math.round(metal.strengthBonus * 1.15),
+        defenceBonus: 1
+      }
+    };
+
     const battleAxeId = `${metal.id}_battle_axe` as ItemId;
     defs[battleAxeId] = {
       id: battleAxeId,

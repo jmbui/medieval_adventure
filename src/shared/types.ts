@@ -122,6 +122,7 @@ export type ItemCategory =
   | "bow"
   | "arrow"
   | "sword"
+  | "mace"
   | "round_shield"
   | "battle_shield"
   | "kite_shield"
@@ -178,6 +179,7 @@ export type PickaxeItemId = `${MetalMaterial}_pickaxe`;
 export type WoodAxeItemId = `${MetalMaterial}_axe`;
 export type KnifeItemId = `${MetalMaterial}_knife`;
 export type SwordItemId = `${MetalMaterial}_sword`;
+export type MaceItemId = `${MetalMaterial}_mace`;
 export type BattleAxeItemId = `${MetalMaterial}_battle_axe`;
 export type RoundShieldItemId = `${WoodMaterial}_round_shield`;
 export type BattleShieldItemId = `${MetalMaterial}_battle_shield`;
@@ -334,6 +336,7 @@ export type ItemId =
   | WoodAxeItemId
   | KnifeItemId
   | SwordItemId
+  | MaceItemId
   | BattleAxeItemId
   | RoundShieldItemId
   | BattleShieldItemId
@@ -488,11 +491,20 @@ export type NpcKind =
   | "guard"
   | "chicken"
   | "cow"
+  | "crab"
+  | "imp"
+  | "boar"
+  | "thug"
   | "goblin"
   | "giant_rat"
   | "wolf"
   | "skeleton"
-  | "rock_golem";
+  | "rock_golem"
+  | "cave_spider"
+  | "bandit"
+  | "dark_wizard"
+  | "bear"
+  | "hill_giant";
 
 export interface NpcDrop {
   readonly itemId: ItemId;

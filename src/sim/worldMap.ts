@@ -600,6 +600,8 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
     tryPlace("tin_rock", originX + 35, originZ + 24);
     tryPlace("clay_rock", originX + 4, originZ + 28);
     trySpawnNpc("chicken", originX + 32, originZ + 19);
+    trySpawnNpc("imp", originX + 33, originZ + 28);
+    trySpawnNpc("crab", originX + 3, originZ + 29);
   } else if (region.id === "local_farm") {
     const placeFenceRect = (
       lx0: number,
@@ -728,7 +730,8 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         trySpawnNpc("rock_golem", originX + 24, originZ + 18);
         trySpawnNpc("rock_golem", originX + 28, originZ + 24);
       } else {
-        trySpawnNpc("giant_rat", originX + 18, originZ + 18);
+        trySpawnNpc("cave_spider", originX + 16, originZ + 16);
+        trySpawnNpc("cave_spider", originX + 24, originZ + 15);
         trySpawnNpc("skeleton", originX + 22, originZ + 22);
       }
     } else {
@@ -758,16 +761,26 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       for (let i = 0; i < monsterCount; i++) {
         const kind: NpcKind =
           cx === 0
-            ? i % 2 === 0
-              ? "skeleton"
-              : "wolf"
+            ? i === 0
+              ? "hill_giant"
+              : i === 1
+                ? "bear"
+                : i === 2
+                  ? "dark_wizard"
+                  : "skeleton"
             : cx === 1
-              ? i % 2 === 0
-                ? "wolf"
-                : "goblin"
-              : i % 2 === 0
-                ? "giant_rat"
-                : "goblin";
+              ? i === 0
+                ? "dark_wizard"
+                : i % 2 === 0
+                  ? "wolf"
+                  : "bandit"
+              : i === 0
+                ? "bandit"
+                : i === 1
+                  ? "thug"
+                  : i % 2 === 0
+                    ? "boar"
+                    : "goblin";
         trySpawnNpc(kind, originX + 6 + Math.floor(rng() * 28), originZ + 6 + Math.floor(rng() * 28));
       }
     }
@@ -779,6 +792,15 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       if (tile && tile.terrain === "grass") {
         tryPlace(rng() < 0.7 ? "pine_tree" : "rock", gx, gz);
       }
+    }
+    if (region.id === "wilderness") {
+      const wRoll = rng();
+      const wildKind: NpcKind =
+        wRoll < 0.25 ? "imp" : wRoll < 0.5 ? "boar" : wRoll < 0.72 ? "thug" : wRoll < 0.88 ? "bandit" : "hill_giant";
+      trySpawnNpc(wildKind, originX + 18, originZ + 20);
+    } else if (region.id === "coast") {
+      trySpawnNpc("crab", originX + 14, originZ + 18);
+      trySpawnNpc("crab", originX + 20, originZ + 24);
     }
   }
 

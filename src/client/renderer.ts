@@ -434,6 +434,186 @@ export class GameRenderer {
       }
     };
 
+    if (npc.kind === "crab") {
+      const shellMat = new THREE.MeshStandardMaterial({ color: 0xc94a38, flatShading: true });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.2, 0.42), shellMat);
+      body.position.set(0, 0.16, 0);
+      body.castShadow = true;
+      const clawL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.24), shellMat);
+      clawL.position.set(-0.34, 0.18, 0.22);
+      const clawR = clawL.clone();
+      clawR.position.x = 0.34;
+      group.add(body, clawL, clawR);
+      makeHitBox(0.75, 0.45);
+      return group;
+    }
+
+    if (npc.kind === "imp") {
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xb82e2e, flatShading: true });
+      const hornMat = new THREE.MeshStandardMaterial({ color: 0x3b2824, flatShading: true });
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.16), redMat);
+      legs.position.y = 0.14;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.32, 0.2), redMat);
+      torso.position.y = 0.44;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.26), redMat);
+      head.position.y = 0.72;
+      const hornL = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 4), hornMat);
+      hornL.position.set(-0.08, 0.9, 0);
+      const hornR = hornL.clone();
+      hornR.position.x = 0.08;
+      group.add(legs, torso, head, hornL, hornR);
+      makeHitBox(0.55, 1.0);
+      return group;
+    }
+
+    if (npc.kind === "boar") {
+      const furMat = new THREE.MeshStandardMaterial({ color: 0x5c4636, flatShading: true });
+      const tuskMat = new THREE.MeshStandardMaterial({ color: 0xede6d6, flatShading: true });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.38, 0.78), furMat);
+      body.position.set(0, 0.38, 0);
+      body.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 0.34), furMat);
+      head.position.set(0, 0.42, 0.48);
+      const tuskL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.14), tuskMat);
+      tuskL.position.set(-0.14, 0.34, 0.68);
+      const tuskR = tuskL.clone();
+      tuskR.position.x = 0.14;
+      const legGeo = new THREE.BoxGeometry(0.12, 0.24, 0.12);
+      const fl = new THREE.Mesh(legGeo, furMat);
+      fl.position.set(-0.18, 0.12, 0.24);
+      const fr = fl.clone();
+      fr.position.x = 0.18;
+      const bl = fl.clone();
+      bl.position.set(-0.18, 0.12, -0.24);
+      const br = fl.clone();
+      br.position.set(0.18, 0.12, -0.24);
+      group.add(body, head, tuskL, tuskR, fl, fr, bl, br);
+      makeHitBox(0.75, 0.75);
+      return group;
+    }
+
+    if (npc.kind === "thug") {
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0xdfb490, flatShading: true });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0x524c44, flatShading: true });
+      const pantsMat = new THREE.MeshStandardMaterial({ color: 0x2d3238, flatShading: true });
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.5, 0.22), pantsMat);
+      legs.position.y = 0.25;
+      legs.castShadow = true;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.26), shirtMat);
+      torso.position.y = 0.78;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), skinMat);
+      head.position.y = 1.24;
+      group.add(legs, torso, head);
+      makeHitBox(0.72, 1.5);
+      return group;
+    }
+
+    if (npc.kind === "cave_spider") {
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3b2f38, flatShading: true });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b });
+      const abd = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.28, 0.52), bodyMat);
+      abd.position.set(0, 0.24, -0.18);
+      abd.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.3), bodyMat);
+      head.position.set(0, 0.22, 0.22);
+      const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.04), eyeMat);
+      eyeL.position.set(-0.08, 0.25, 0.37);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.08;
+      group.add(abd, head, eyeL, eyeR);
+      for (const side of [-1, 1]) {
+        for (const zOff of [-0.22, 0, 0.22]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.06, 0.06), bodyMat);
+          leg.position.set(side * 0.32, 0.14, zOff);
+          leg.rotation.z = side * -0.45;
+          group.add(leg);
+        }
+      }
+      makeHitBox(0.95, 0.65);
+      return group;
+    }
+
+    if (npc.kind === "bandit") {
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9ad88, flatShading: true });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: 0x6b2824, flatShading: true });
+      const pantsMat = new THREE.MeshStandardMaterial({ color: 0x2b2927, flatShading: true });
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.5, 0.22), pantsMat);
+      legs.position.y = 0.25;
+      legs.castShadow = true;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.26), shirtMat);
+      torso.position.y = 0.78;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), skinMat);
+      head.position.y = 1.24;
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.38), pantsMat);
+      hood.position.y = 1.38;
+      group.add(legs, torso, head, hood);
+      makeHitBox(0.75, 1.55);
+      return group;
+    }
+
+    if (npc.kind === "dark_wizard") {
+      const robeMat = new THREE.MeshStandardMaterial({ color: 0x231d33, flatShading: true });
+      const trimMat = new THREE.MeshStandardMaterial({ color: 0x8f2d56, flatShading: true });
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0xd2c4b4, flatShading: true });
+      const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.28), robeMat);
+      skirt.position.y = 0.28;
+      skirt.castShadow = true;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.54, 0.26), robeMat);
+      torso.position.y = 0.8;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.32), skinMat);
+      head.position.y = 1.22;
+      const hat = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.56, 6), trimMat);
+      hat.position.y = 1.58;
+      group.add(skirt, torso, head, hat);
+      makeHitBox(0.75, 1.75);
+      return group;
+    }
+
+    if (npc.kind === "bear") {
+      const furMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, flatShading: true });
+      const snoutMat = new THREE.MeshStandardMaterial({ color: 0x8c5e3a, flatShading: true });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.56, 1.12), furMat);
+      body.position.set(0, 0.58, 0);
+      body.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.44, 0.46), furMat);
+      head.position.set(0, 0.72, 0.68);
+      const snout = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.18), snoutMat);
+      snout.position.set(0, 0.64, 0.96);
+      const legGeo = new THREE.BoxGeometry(0.2, 0.38, 0.2);
+      const fl = new THREE.Mesh(legGeo, furMat);
+      fl.position.set(-0.26, 0.19, 0.36);
+      const fr = fl.clone();
+      fr.position.x = 0.26;
+      const bl = fl.clone();
+      bl.position.set(-0.26, 0.19, -0.36);
+      const br = fl.clone();
+      br.position.set(0.26, 0.19, -0.36);
+      group.add(body, head, snout, fl, fr, bl, br);
+      makeHitBox(1.05, 1.1);
+      return group;
+    }
+
+    if (npc.kind === "hill_giant") {
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0x9c8266, flatShading: true });
+      const clothMat = new THREE.MeshStandardMaterial({ color: 0x523b26, flatShading: true });
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.78, 0.44), clothMat);
+      legs.position.y = 0.39;
+      legs.castShadow = true;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.94, 0.56), skinMat);
+      torso.position.y = 1.24;
+      torso.castShadow = true;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.48), skinMat);
+      head.position.y = 1.94;
+      const club = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.15, 0.22), clothMat);
+      club.position.set(0.66, 1.25, 0.18);
+      group.add(legs, torso, head, club);
+      makeHitBox(1.25, 2.25);
+      return group;
+    }
+
     if (npc.kind === "wolf") {
       const furMat = new THREE.MeshStandardMaterial({ color: 0x676e75, flatShading: true });
       const bellyMat = new THREE.MeshStandardMaterial({ color: 0xbec3c7, flatShading: true });
@@ -1914,6 +2094,16 @@ export class GameRenderer {
         head.rotation.y = 0.65;
         head.castShadow = true;
         group.add(head);
+        break;
+      }
+
+      case "mace": {
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.52), woodHandleMat);
+        shaft.position.set(-0.1, 0, 0.3);
+        const head = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), primaryMat);
+        head.position.set(-0.1, 0, 0.58);
+        head.castShadow = true;
+        group.add(shaft, head);
         break;
       }
 

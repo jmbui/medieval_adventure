@@ -91,6 +91,7 @@ export function getItemSellValue(itemId: ItemId, shopId?: ShopId): number {
     case "loot":
       return itemId === "big_bones" ? 8 : 2;
     case "sword":
+    case "mace":
     case "battle_axe":
     case "platebody":
     case "platelegs":

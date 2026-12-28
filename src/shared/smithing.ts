@@ -139,6 +139,7 @@ const FORGING_TEMPLATES: readonly {
   { suffix: "knife", barCost: 1, levelOffset: 0 },
   { suffix: "axe", barCost: 1, levelOffset: 0 },
   { suffix: "sword", barCost: 2, levelOffset: 1 },
+  { suffix: "mace", barCost: 2, levelOffset: 1 },
   { suffix: "pickaxe", barCost: 2, levelOffset: 1 },
   { suffix: "battle_shield", barCost: 2, levelOffset: 2 },
   { suffix: "helmet", barCost: 2, levelOffset: 2 },

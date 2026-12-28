@@ -173,6 +173,84 @@ export const NPC_DEFS: Record<NpcKind, NpcDef> = {
       { itemId: "coins", quantity: 3, chance: 0.35 }
     ]
   },
+  crab: {
+    kind: "crab",
+    name: "River crab",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A snappy little crab scuttling along the shore.",
+    wanderRadius: 2,
+    combatLevel: 2,
+    maxHp: 7,
+    maxHit: 1,
+    defenceLevel: 2,
+    respawnTicks: 16,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "raw_shrimp", quantity: 1, chance: 0.7 },
+      { itemId: "coins", quantity: 4, chance: 0.55 }
+    ]
+  },
+  imp: {
+    kind: "imp",
+    name: "Imp",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A mischievous red troublemaker carrying spare runes.",
+    wanderRadius: 4,
+    combatLevel: 3,
+    maxHp: 9,
+    maxHit: 2,
+    defenceLevel: 2,
+    respawnTicks: 16,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "coins", quantity: 6, chance: 0.65 },
+      { itemId: "fire_rune", quantity: 3, chance: 0.45 },
+      { itemId: "air_rune", quantity: 3, chance: 0.35 },
+      { itemId: "water_rune", quantity: 2, chance: 0.25 },
+      { itemId: "earth_rune", quantity: 2, chance: 0.25 }
+    ]
+  },
+  boar: {
+    kind: "boar",
+    name: "Wild boar",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A bristly tusked boar rooting through the brush.",
+    wanderRadius: 3,
+    combatLevel: 4,
+    maxHp: 13,
+    maxHit: 2,
+    defenceLevel: 3,
+    respawnTicks: 18,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "raw_meat", quantity: 1, chance: 0.85 },
+      { itemId: "cowhide", quantity: 1, chance: 0.45 },
+      { itemId: "coins", quantity: 8, chance: 0.65 }
+    ]
+  },
+  thug: {
+    kind: "thug",
+    name: "Street thug",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A petty ruffian looking for an easy mark near the roads.",
+    wanderRadius: 3,
+    combatLevel: 6,
+    maxHp: 18,
+    maxHit: 3,
+    defenceLevel: 4,
+    respawnTicks: 20,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "coins", quantity: 15, chance: 0.8 },
+      { itemId: "copper_mace", quantity: 1, chance: 0.12 },
+      { itemId: "copper_arrowtips", quantity: 5, chance: 0.3 },
+      { itemId: "leather_cowl", quantity: 1, chance: 0.15 }
+    ]
+  },
   goblin: {
     kind: "goblin",
     name: "Goblin",
@@ -280,6 +358,109 @@ export const NPC_DEFS: Record<NpcKind, NpcDef> = {
       { itemId: "gold_ore", quantity: 1, chance: 0.2 },
       { itemId: "uncut_ruby", quantity: 1, chance: 0.15 },
       { itemId: "mithril_ore", quantity: 1, chance: 0.15 }
+    ]
+  },
+  cave_spider: {
+    kind: "cave_spider",
+    name: "Giant spider",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A large venomous spider lurking near the mine entrance.",
+    wanderRadius: 3,
+    combatLevel: 10,
+    maxHp: 24,
+    maxHit: 4,
+    defenceLevel: 6,
+    respawnTicks: 20,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "coins", quantity: 16, chance: 0.7 },
+      { itemId: "earth_rune", quantity: 4, chance: 0.35 },
+      { itemId: "uncut_sapphire", quantity: 1, chance: 0.18 }
+    ]
+  },
+  bandit: {
+    kind: "bandit",
+    name: "Bandit",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A ruthless highwayman ambushing travelers along the trails.",
+    wanderRadius: 3,
+    combatLevel: 15,
+    maxHp: 36,
+    maxHit: 6,
+    defenceLevel: 9,
+    respawnTicks: 24,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "coins", quantity: 32, chance: 0.85 },
+      { itemId: "iron_mace", quantity: 1, chance: 0.1 },
+      { itemId: "steel_arrowtips", quantity: 5, chance: 0.25 },
+      { itemId: "leather_body", quantity: 1, chance: 0.15 }
+    ]
+  },
+  dark_wizard: {
+    kind: "dark_wizard",
+    name: "Dark wizard",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A hooded rogue mage wielding elemental magic in the deep woods.",
+    wanderRadius: 2,
+    combatLevel: 20,
+    maxHp: 42,
+    maxHit: 7,
+    defenceLevel: 10,
+    respawnTicks: 26,
+    drops: [
+      { itemId: "bones", quantity: 1, chance: 1.0 },
+      { itemId: "coins", quantity: 38, chance: 0.85 },
+      { itemId: "air_rune", quantity: 6, chance: 0.45 },
+      { itemId: "water_rune", quantity: 6, chance: 0.4 },
+      { itemId: "fire_rune", quantity: 6, chance: 0.4 },
+      { itemId: "earth_rune", quantity: 6, chance: 0.35 },
+      { itemId: "wizard_robe", quantity: 1, chance: 0.12 },
+      { itemId: "staff_of_fire", quantity: 1, chance: 0.08 }
+    ]
+  },
+  bear: {
+    kind: "bear",
+    name: "Grizzly bear",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A massive forest bear guarding the old yew groves.",
+    wanderRadius: 3,
+    combatLevel: 22,
+    maxHp: 54,
+    maxHit: 8,
+    defenceLevel: 13,
+    respawnTicks: 28,
+    drops: [
+      { itemId: "big_bones", quantity: 1, chance: 1.0 },
+      { itemId: "raw_meat", quantity: 2, chance: 0.9 },
+      { itemId: "cowhide", quantity: 1, chance: 0.7 },
+      { itemId: "coins", quantity: 45, chance: 0.8 },
+      { itemId: "uncut_emerald", quantity: 1, chance: 0.2 }
+    ]
+  },
+  hill_giant: {
+    kind: "hill_giant",
+    name: "Hill giant",
+    role: "creature",
+    interactLabel: "Attack",
+    examine: "A towering brute swinging a colossal club.",
+    wanderRadius: 3,
+    combatLevel: 28,
+    maxHp: 72,
+    maxHit: 10,
+    defenceLevel: 16,
+    respawnTicks: 30,
+    drops: [
+      { itemId: "big_bones", quantity: 1, chance: 1.0 },
+      { itemId: "coins", quantity: 65, chance: 0.9 },
+      { itemId: "steel_mace", quantity: 1, chance: 0.08 },
+      { itemId: "coal_ore", quantity: 1, chance: 0.4 },
+      { itemId: "uncut_ruby", quantity: 1, chance: 0.18 },
+      { itemId: "mithril_ore", quantity: 1, chance: 0.2 }
     ]
   }
 };

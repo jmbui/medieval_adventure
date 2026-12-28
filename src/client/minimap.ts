@@ -1,3 +1,5 @@
+import { computeCombatLevel, getThreatColor } from "../shared/data.ts";
+import { NPC_DEFS } from "../shared/npcs.ts";
 import type { ClientCommand } from "../shared/protocol.ts";
 import type { GameSnapshot, WorldChunk } from "../shared/types.ts";
 
@@ -124,7 +126,8 @@ export class MinimapWidget {
       ctx.fillRect(sx, sy, Math.max(2, Math.ceil(scale)), Math.max(2, Math.ceil(scale)));
     }
 
-    // NPCs (gold dots) and creatures (red dots)
+    // NPCs (gold dots) and creatures (threat-color-coded dots)
+    const playerCombatLevel = computeCombatLevel(p.skills);
     for (const npc of snapshot.npcs) {
       if (npc.dead) {
         continue;
@@ -134,15 +137,11 @@ export class MinimapWidget {
       if (Math.abs(dx) > VIEW_RADIUS_TILES || Math.abs(dz) > VIEW_RADIUS_TILES) {
         continue;
       }
-      const isCreature =
-        npc.kind === "chicken" ||
-        npc.kind === "cow" ||
-        npc.kind === "giant_rat" ||
-        npc.kind === "goblin" ||
-        npc.kind === "wolf" ||
-        npc.kind === "skeleton" ||
-        npc.kind === "rock_golem";
-      ctx.fillStyle = isCreature ? "#ff4c4c" : "#ffe25c";
+      const npcDef = NPC_DEFS[npc.kind];
+      ctx.fillStyle =
+        npcDef.role === "creature"
+          ? getThreatColor(playerCombatLevel, npcDef.combatLevel ?? 1)
+          : "#ffe25c";
       const sx = (dx + VIEW_RADIUS_TILES + 0.5) * scale;
       const sy = (dz + VIEW_RADIUS_TILES + 0.5) * scale;
       ctx.beginPath();
