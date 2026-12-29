@@ -426,6 +426,54 @@ const COOKED_FOOD_DEFS: Partial<Record<ItemId, ItemDef>> = {
     healAmount: 9,
     returnsItemId: "bowl"
   },
+  bread: {
+    id: "bread",
+    name: "Bread",
+    description: "A warm, crusty loaf baked from milled flour. Heals 5 HP.",
+    category: "food",
+    color: "#c88a42",
+    accentColor: "#f0cb8b",
+    healAmount: 5
+  },
+  meat_pasty: {
+    id: "meat_pasty",
+    name: "Meat pasty",
+    description: "Savory meat folded into flaky flour pastry. Heals 7 HP.",
+    category: "food",
+    color: "#be7e3b",
+    accentColor: "#e6b873",
+    healAmount: 7
+  },
+  fish_pie: {
+    id: "fish_pie",
+    name: "Fish pie",
+    description: "Flaky trout pie baked in a pottery dish. Heals 10 HP and returns the dish.",
+    category: "food",
+    color: "#c99552",
+    accentColor: "#e8d2a6",
+    healAmount: 10,
+    returnsItemId: "pie_dish"
+  },
+  hearty_pie: {
+    id: "hearty_pie",
+    name: "Hearty pie",
+    description: "Rich salmon pie baked in a pottery dish. Heals 12 HP and returns the dish.",
+    category: "food",
+    color: "#c26c48",
+    accentColor: "#efd0a2",
+    healAmount: 12,
+    returnsItemId: "pie_dish"
+  },
+  lobster_pie: {
+    id: "lobster_pie",
+    name: "Lobster pie",
+    description: "Crisp golden lobster pie in a pottery dish. Heals 15 HP and returns the dish.",
+    category: "food",
+    color: "#b84f32",
+    accentColor: "#f2c685",
+    healAmount: 15,
+    returnsItemId: "pie_dish"
+  },
   burnt_food: {
     id: "burnt_food",
     name: "Burnt food",
@@ -715,6 +763,42 @@ const CRAFTING_DEFS: Partial<Record<ItemId, ItemDef>> = {
     requiredLevel: 1,
     equipSlot: "necklace",
     stats: { strengthBonus: 5, defenceBonus: 6 }
+  },
+  amulet_of_magic: {
+    id: "amulet_of_magic",
+    name: "Amulet of Magic",
+    description: "An enchanted sapphire amulet humming with arcane power.",
+    category: "necklace",
+    color: "#5aa7ff",
+    accentColor: "#f2d26b",
+    tier: 3,
+    requiredLevel: 1,
+    equipSlot: "necklace",
+    stats: { magicBonus: 6, manaBonus: 3, defenceBonus: 4, rangedBonus: 2 }
+  },
+  amulet_of_defence: {
+    id: "amulet_of_defence",
+    name: "Amulet of Defence",
+    description: "An enchanted emerald amulet that wards off blows.",
+    category: "necklace",
+    color: "#3fd67e",
+    accentColor: "#f2d26b",
+    tier: 4,
+    requiredLevel: 1,
+    equipSlot: "necklace",
+    stats: { attackBonus: 4, defenceBonus: 9 }
+  },
+  amulet_of_strength: {
+    id: "amulet_of_strength",
+    name: "Amulet of Strength",
+    description: "An enchanted ruby amulet burning with martial fury.",
+    category: "necklace",
+    color: "#ff4f62",
+    accentColor: "#f2d26b",
+    tier: 5,
+    requiredLevel: 1,
+    equipSlot: "necklace",
+    stats: { strengthBonus: 9, defenceBonus: 7 }
   }
 };
 
@@ -821,6 +905,54 @@ const MAGIC_DEFS: Partial<Record<ItemId, ItemDef>> = {
     requiredLevel: 10,
     equipSlot: "weapon",
     stats: { magicBonus: 8, defenceBonus: 2, manaBonus: 2 }
+  },
+  apprentice_wand: {
+    id: "apprentice_wand",
+    name: "Apprentice wand",
+    description: "A nimble one-handed wand tipped with a faint spark.",
+    category: "staff",
+    color: "#735336",
+    accentColor: "#b8e6ff",
+    tier: 1,
+    requiredLevel: 1,
+    equipSlot: "weapon",
+    stats: { magicBonus: 4, defenceBonus: 1, manaBonus: 2 }
+  },
+  oak_wand: {
+    id: "oak_wand",
+    name: "Oak wand",
+    description: "A sturdy oak wand inlaid with silver wire.",
+    category: "staff",
+    color: "#6b4728",
+    accentColor: "#7ec8ff",
+    tier: 2,
+    requiredLevel: 10,
+    equipSlot: "weapon",
+    stats: { magicBonus: 7, defenceBonus: 1, manaBonus: 3 }
+  },
+  willow_wand: {
+    id: "willow_wand",
+    name: "Willow wand",
+    description: "A supple willow wand humming with arcane energy.",
+    category: "staff",
+    color: "#556b4f",
+    accentColor: "#6be5c8",
+    tier: 3,
+    requiredLevel: 25,
+    equipSlot: "weapon",
+    stats: { magicBonus: 12, defenceBonus: 2, manaBonus: 5 }
+  },
+  arcane_wand: {
+    id: "arcane_wand",
+    name: "Arcane wand",
+    description: "A masterwork royal wand crowned with a star-cut crystal.",
+    category: "staff",
+    color: "#3f2e78",
+    accentColor: "#c88cff",
+    tier: 4,
+    requiredLevel: 40,
+    equipSlot: "weapon",
+    stats: { magicBonus: 18, defenceBonus: 2, manaBonus: 7 }
   },
   staff_of_air: {
     id: "staff_of_air",
@@ -1312,6 +1444,99 @@ export const WORLD_OBJECT_DEFS: Record<WorldObjectKind, WorldObjectDef> = {
     kind: "lantern",
     name: "Street lantern",
     solid: true
+  },
+  ship: {
+    kind: "ship",
+    name: "Royal Merchant Ship",
+    solid: true
+  },
+  rail_track: {
+    kind: "rail_track",
+    name: "Mine cart track",
+    solid: false
+  },
+  mine_cart: {
+    kind: "mine_cart",
+    name: "Mine cart",
+    solid: true
+  },
+  hay_bale: {
+    kind: "hay_bale",
+    name: "Hay bale",
+    solid: true
+  },
+  crate: {
+    kind: "crate",
+    name: "Wooden crate",
+    solid: true
+  },
+  barrel: {
+    kind: "barrel",
+    name: "Oak barrel",
+    solid: true
+  },
+  market_stall: {
+    kind: "market_stall",
+    name: "Market stall",
+    solid: true
+  },
+  range: {
+    kind: "range",
+    name: "Cooking range",
+    solid: true,
+    interactLabel: "Cook"
+  },
+  carpet: {
+    kind: "carpet",
+    name: "Royal carpet",
+    solid: false
+  },
+  dining_table: {
+    kind: "dining_table",
+    name: "Banquet table",
+    solid: true
+  },
+  chair: {
+    kind: "chair",
+    name: "Oak chair",
+    solid: true
+  },
+  throne: {
+    kind: "throne",
+    name: "Royal throne",
+    solid: true
+  },
+  armor_stand: {
+    kind: "armor_stand",
+    name: "Knight's armor",
+    solid: true
+  },
+  cupboard: {
+    kind: "cupboard",
+    name: "Kitchen cupboard",
+    solid: true
+  },
+  shelf: {
+    kind: "shelf",
+    name: "Pantry shelves",
+    solid: true
+  },
+  bookshelf: {
+    kind: "bookshelf",
+    name: "Library bookshelf",
+    solid: true
+  },
+  stairs_up: {
+    kind: "stairs_up",
+    name: "Castle stairs",
+    solid: true,
+    interactLabel: "Climb-up"
+  },
+  stairs_down: {
+    kind: "stairs_down",
+    name: "Castle stairs",
+    solid: true,
+    interactLabel: "Climb-down"
   },
   rock: {
     kind: "rock",

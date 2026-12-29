@@ -150,6 +150,26 @@ export function renderItemIconSvg(itemId: ItemId): string {
       </svg>`;
 
     case "food":
+      if (itemId === "bread") {
+        return `<svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4.5 14.5 C4.5 9.2 8 6.8 12 6.8 C16 6.8 19.5 9.2 19.5 14.5 C19.5 16.5 17.8 17.5 15.8 17.5 H8.2 C6.2 17.5 4.5 16.5 4.5 14.5 Z" fill="${color}" stroke="#3a210f" stroke-width="1.2"/>
+          <path d="M8.5 9.8 L10 12.2 M12 9.2 L13 12 M15.2 10 L15.8 12.4" stroke="${accent}" stroke-width="1.3" stroke-linecap="round"/>
+        </svg>`;
+      }
+      if (itemId === "meat_pasty") {
+        return `<svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 15.5 C4.5 9.5 8 7 12 7 C16 7 19.5 9.5 20 15.5 C16.5 17.2 7.5 17.2 4 15.5 Z" fill="${color}" stroke="#3a210f" stroke-width="1.2" stroke-linejoin="round"/>
+          <path d="M5.5 14.8 Q12 16.3 18.5 14.8" fill="none" stroke="${accent}" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="2 1.6"/>
+        </svg>`;
+      }
+      if (itemId.endsWith("_pie")) {
+        return `<svg viewBox="0 0 24 24" aria-hidden="true">
+          <ellipse cx="12" cy="13.8" rx="8.6" ry="4.5" fill="#7d644c" stroke="#2c1d11" stroke-width="1.2"/>
+          <ellipse cx="12" cy="12" rx="7.6" ry="3.8" fill="${color}" stroke="#3a210f" stroke-width="1.1"/>
+          <ellipse cx="12" cy="11.6" rx="5.2" ry="2.2" fill="${accent}" opacity="0.65"/>
+          <path d="M9.5 11.4 L14.5 11.4 M12 9.8 L12 13.2" stroke="#6e3c1b" stroke-width="0.9" stroke-linecap="round" opacity="0.6"/>
+        </svg>`;
+      }
       return `<svg viewBox="0 0 24 24" aria-hidden="true">
         <ellipse cx="12" cy="12.5" rx="8" ry="5.5" fill="${color}" stroke="#2c1d11" stroke-width="1.2"/>
         <ellipse cx="11.5" cy="11.3" rx="5.2" ry="2.8" fill="${accent}" opacity="0.55"/>
@@ -302,6 +322,12 @@ export function renderItemIconSvg(itemId: ItemId): string {
       </svg>`;
 
     case "staff":
+      if (itemId.endsWith("_wand")) {
+        return `<svg viewBox="0 0 24 24" aria-hidden="true">
+          <line x1="6.8" y1="18.6" x2="15.6" y2="9.2" stroke="${color}" stroke-width="2" stroke-linecap="round"/>
+          <polygon points="17.5,4.2 18.7,7 21.5,7.2 19.3,9 20,11.8 17.5,10.2 15,11.8 15.7,9 13.5,7.2 16.3,7" fill="${accent}" stroke="#242024" stroke-width="0.8" stroke-linejoin="round"/>
+        </svg>`;
+      }
       return `<svg viewBox="0 0 24 24" aria-hidden="true">
         <line x1="6.2" y1="19.2" x2="15.8" y2="7.6" stroke="${color}" stroke-width="2.5" stroke-linecap="round"/>
         <circle cx="17.2" cy="5.8" r="3.1" fill="${accent}" stroke="#242024" stroke-width="1.1"/>

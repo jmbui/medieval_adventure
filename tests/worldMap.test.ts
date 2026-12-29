@@ -50,7 +50,7 @@ describe("10x10 world map generator", () => {
       town.objects.some((o) => o.kind === "well"),
       "Starter Town should include a town well"
     );
-    assert.equal(town.roofs?.length, 8, "Starter Town should have 8 standalone building roofs");
+    assert.equal(town.roofs?.length, 9, "Starter Town should have 8 buildings plus the Bank Vault basement");
     const friendlyKinds = [
       "shopkeeper",
       "blacksmith",
@@ -158,5 +158,102 @@ describe("10x10 world map generator", () => {
       deepForest.npcs.some((n) => n.kind === "wolf" || n.kind === "skeleton"),
       "deep forest should spawn wolves or skeletons"
     );
+  });
+
+  it("populates Royal Port with warehouse, campfire, sailor, ships, and pier fishing spots", () => {
+    const port = generateWorldChunk(6, 2, 2032);
+    assert.equal(port.roofs?.length, 1, "Royal Port warehouse should have a roof");
+    assert.ok(port.objects.some((o) => o.kind === "campfire"), "missing port campfire");
+    assert.ok(port.objects.some((o) => o.kind === "chest"), "missing harbor chest");
+    assert.ok(port.npcs.some((n) => n.kind === "sailor"), "missing sailor NPC");
+    assert.ok(port.npcs.some((n) => n.kind === "fisher"), "missing fisher NPC");
+
+    const innerPier = generateWorldChunk(7, 2, 2032);
+    assert.ok(innerPier.objects.some((o) => o.kind === "lantern"), "missing lanterns at inner pier");
+
+    const outerPier = generateWorldChunk(8, 2, 2032);
+    assert.ok(outerPier.objects.some((o) => o.kind === "lobster_spot"), "missing lobster_spot");
+    assert.ok(outerPier.objects.some((o) => o.kind === "shark_spot"), "missing shark_spot");
+    assert.ok(outerPier.objects.some((o) => o.kind === "ship"), "missing moored ship at outer pier");
+  });
+
+  it("populates Capital City and King's Castle with all 6 specialty shops, Grand Bank, Tavern, Blacksmith, Pottery, and houses", () => {
+    const castle = generateWorldChunk(4, 0, 2032);
+    assert.ok(castle.roofs && castle.roofs.length >= 1, "missing castle throne hall roof");
+    assert.ok(castle.objects.some((o) => o.kind === "carpet"), "missing royal carpet");
+    assert.ok(castle.objects.some((o) => o.kind === "dining_table"), "missing castle dining tables");
+    assert.ok(castle.objects.some((o) => o.kind === "chair"), "missing dining chairs");
+    assert.ok(castle.objects.some((o) => o.kind === "armor_stand"), "missing knight armor stands");
+    assert.ok(castle.objects.some((o) => o.kind === "range"), "missing castle kitchen range");
+    assert.ok(castle.objects.some((o) => o.kind === "bookshelf"), "missing Royal Library bookshelves");
+    assert.ok(castle.npcs.some((n) => n.kind === "librarian"), "missing Archivist Elara");
+    assert.ok(castle.objects.some((o) => o.kind === "stairs_up"), "missing castle stairs up");
+
+    const upperCastle = generateWorldChunk(5, 0, 2032);
+    assert.ok(upperCastle.npcs.some((n) => n.kind === "king"), "missing King Aldric on Floor 2");
+    assert.ok(upperCastle.objects.some((o) => o.kind === "throne"), "missing formal royal throne");
+    assert.ok(upperCastle.objects.some((o) => o.kind === "stairs_down"), "missing upper floor stairs down");
+    assert.ok(upperCastle.objects.some((o) => o.kind === "armor_stand"), "missing upper floor armory");
+
+    const northCenter = generateWorldChunk(4, 1, 2032);
+    assert.ok(northCenter.objects.filter((o) => o.kind === "bank_booth").length >= 2, "missing Grand Bank booths");
+    assert.ok(northCenter.objects.some((o) => o.kind === "well"), "missing Royal Square fountain/well");
+    assert.ok(northCenter.npcs.some((n) => n.kind === "banker"), "missing Grand Bank banker");
+
+    const southCenter = generateWorldChunk(4, 2, 2032);
+    assert.ok(southCenter.objects.some((o) => o.kind === "range"), "missing Tavern kitchen range");
+    assert.ok(southCenter.npcs.some((n) => n.kind === "innkeeper"), "missing Tavern innkeeper");
+    assert.ok(southCenter.objects.some((o) => o.kind === "furnace"), "missing Blacksmith furnace");
+    assert.ok(southCenter.objects.some((o) => o.kind === "anvil"), "missing Blacksmith anvil");
+    assert.ok(southCenter.npcs.some((n) => n.kind === "blacksmith"), "missing Blacksmith NPC");
+
+    const westMarket = generateWorldChunk(3, 1, 2032);
+    assert.ok(westMarket.npcs.some((n) => n.kind === "rune_merchant"), "missing Rune/Magic shopkeeper");
+    assert.ok(westMarket.npcs.some((n) => n.kind === "swordsmith"), "missing Sword shopkeeper");
+    assert.ok(westMarket.npcs.some((n) => n.kind === "shieldsmith"), "missing Shield shopkeeper");
+
+    const eastMarket = generateWorldChunk(5, 1, 2032);
+    assert.ok(eastMarket.npcs.some((n) => n.kind === "armorer"), "missing Armor shopkeeper");
+    assert.ok(eastMarket.npcs.some((n) => n.kind === "axemaker"), "missing Axe shopkeeper");
+    assert.ok(eastMarket.npcs.some((n) => n.kind === "fletcher"), "missing Archer's Hut shopkeeper");
+
+    const westQuarter = generateWorldChunk(3, 2, 2032);
+    assert.ok(westQuarter.objects.some((o) => o.kind === "potter_wheel"), "missing Pottery wheel");
+    assert.ok(westQuarter.objects.some((o) => o.kind === "well"), "missing Pottery well");
+    assert.ok(westQuarter.npcs.some((n) => n.kind === "potter"), "missing Potter NPC");
+    assert.ok((westQuarter.roofs?.length ?? 0) >= 3, "missing Pottery + NPC houses");
+
+    const eastQuarter = generateWorldChunk(5, 2, 2032);
+    assert.ok((eastQuarter.roofs?.length ?? 0) >= 3, "missing East Quarter NPC houses");
+  });
+  it("places world polish props across Mine Cave, Local Farm, Capital City, and Royal Port", () => {
+    const mineObjects = [
+      ...generateWorldChunk(1, 4, 2032).objects,
+      ...generateWorldChunk(1, 5, 2032).objects,
+      ...generateWorldChunk(2, 4, 2032).objects,
+      ...generateWorldChunk(2, 5, 2032).objects
+    ];
+    assert.ok(mineObjects.some((o) => o.kind === "rail_track"), "missing mine cart rail tracks");
+    assert.ok(mineObjects.some((o) => o.kind === "mine_cart"), "missing mine carts");
+
+    const farmObjects = [
+      ...generateWorldChunk(7, 5, 2032).objects,
+      ...generateWorldChunk(7, 6, 2032).objects,
+      ...generateWorldChunk(8, 5, 2032).objects,
+      ...generateWorldChunk(8, 6, 2032).objects
+    ];
+    assert.ok(farmObjects.some((o) => o.kind === "hay_bale"), "missing farm hay bales");
+
+    const cityObjects = [
+      ...generateWorldChunk(4, 1, 2032).objects,
+      ...generateWorldChunk(4, 2, 2032).objects
+    ];
+    assert.ok(cityObjects.some((o) => o.kind === "market_stall"), "missing market stalls");
+    assert.ok(cityObjects.some((o) => o.kind === "barrel"), "missing city barrels");
+    assert.ok(cityObjects.some((o) => o.kind === "crate"), "missing city crates");
+
+    const portObjects = generateWorldChunk(6, 2, 2032).objects;
+    assert.ok(portObjects.some((o) => o.kind === "crate"), "missing port crates");
+    assert.ok(portObjects.some((o) => o.kind === "barrel"), "missing port barrels");
   });
 });

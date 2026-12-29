@@ -135,6 +135,149 @@ export const NPC_DEFS: Record<NpcKind, NpcDef> = {
       "North-west across the river bridge stands the Capital City and King's Castle."
     ]
   },
+  sailor: {
+    kind: "sailor",
+    name: "Captain Corvus",
+    role: "friendly",
+    interactLabel: "Talk-to",
+    examine: "A seasoned sea captain overseeing the Royal Port pier.",
+    wanderRadius: 1,
+    dialogue: [
+      "Welcome to the Royal Port! The wooden pier leads straight into deep Northern Sea waters.",
+      "Bring your fishing rod to the outer pier—lobsters and sharks swim right off the pilings.",
+      "Cook your catch by the harbor campfire before heading west to the Capital City!",
+      "Our merchant hull sails soon—if you bring fresh bread, hearty pies, or lobsters later, I'll have a charter ready."
+    ]
+  },
+  rune_merchant: {
+    kind: "rune_merchant",
+    name: "Archmage Vaelen",
+    role: "friendly",
+    interactLabel: "Trade",
+    shopId: "rune_magic_shop",
+    examine: "Proprietor of the Arcane Emporium, dealing in staves, wands, and runes.",
+    wanderRadius: 1,
+    dialogue: [
+      "Welcome to the Arcane Emporium! Staves, nimble wands, and fresh runes for every mage.",
+      "An elemental staff grants unlimited runes of its matching element while equipped.",
+      "Craft a sapphire, emerald, or ruby amulet and weave an Enchant spell from your Spellbook to awaken its power."
+    ]
+  },
+  armorer: {
+    kind: "armorer",
+    name: "Armorer Halric",
+    role: "friendly",
+    interactLabel: "Trade",
+    shopId: "armor_shop",
+    examine: "Master platesmith stocking platebodies and platelegs of every tier.",
+    wanderRadius: 1,
+    dialogue: [
+      "Every suit of plate is forged right here in the capital—from copper to mithril.",
+      "Stronger plate requires higher Defence to wear."
+    ]
+  },
+  shieldsmith: {
+    kind: "shieldsmith",
+    name: "Warden Selene",
+    role: "friendly",
+    interactLabel: "Trade",
+    shopId: "shield_shop",
+    examine: "A shield specialist selling round, battle, and kite shields exclusively.",
+    wanderRadius: 1,
+    dialogue: [
+      "A good shield saves more lives than a dozen potions.",
+      "Light wooden round shields or heavy mithril kites—we stock shields only!"
+    ]
+  },
+  axemaker: {
+    kind: "axemaker",
+    name: "Forester Torin",
+    role: "friendly",
+    interactLabel: "Trade",
+    shopId: "axe_shop",
+    examine: "A burly trader offering woodcutting and heavy two-handed battle axes.",
+    wanderRadius: 1,
+    dialogue: [
+      "Need to fell a yew tree or cleave a hill giant? You've come to the right shop."
+    ]
+  },
+  fletcher: {
+    kind: "fletcher",
+    name: "Ranger Lyra",
+    role: "friendly",
+    interactLabel: "Trade",
+    shopId: "archers_hut",
+    examine: "Owner of the Archer's Hut, crafting bows and fletching arrows.",
+    wanderRadius: 1,
+    dialogue: [
+      "Bows from pine to yew, and arrows tipped with every metal in the realm.",
+      "Remember—bows are two-handed, so stow your shield before drawing!"
+    ]
+  },
+  swordsmith: {
+    kind: "swordsmith",
+    name: "Bladesmith Garrick",
+    role: "friendly",
+    interactLabel: "Trade",
+    shopId: "sword_shop",
+    examine: "A sharp-eyed merchant specializing in knives and finely balanced swords.",
+    wanderRadius: 1,
+    dialogue: [
+      "Utility knives for fletching and crisp blades for combat—every tier in stock."
+    ]
+  },
+  innkeeper: {
+    kind: "innkeeper",
+    name: "Barkeep Maren",
+    role: "friendly",
+    interactLabel: "Talk-to",
+    examine: "The warm host of The Golden Flagon tavern.",
+    wanderRadius: 1,
+    dialogue: [
+      "Welcome to The Golden Flagon! Help yourself to the kitchen hearth and well out back.",
+      "Mill wheat at the Local Farm and bake fresh bread or hearty pies right here.",
+      "Miners passing through whisper of glowing mithril veins deep inside the western Mine Cave."
+    ]
+  },
+  king: {
+    kind: "king",
+    name: "King Aldric",
+    role: "friendly",
+    interactLabel: "Talk-to",
+    examine: "Ruler of the realm, seated in the great keep of King's Castle.",
+    wanderRadius: 1,
+    dialogue: [
+      "Welcome to the throne hall of King's Castle, adventurer.",
+      "Our capital thrives thanks to brave souls who tame the Monster Forest and sail the Royal Port.",
+      "Scouts report bandits and a hill giant stalking the western woods—soon I shall issue a royal decree seeking champions."
+    ]
+  },
+  librarian: {
+    kind: "librarian",
+    name: "Archivist Elara",
+    role: "friendly",
+    interactLabel: "Talk-to",
+    examine: "Keeper of the Royal Library's ancient scrolls and arcane tomes.",
+    wanderRadius: 1,
+    dialogue: [
+      "Welcome to the Royal Library—please mind the shelves, some of these volumes are centuries old.",
+      "A priceless grimoire was stolen from the east stack last week. Rumors point to the dark wizards in the Monster Forest.",
+      "Come back when you're ready to brave the western woods—I'll have a quest for you soon!"
+    ]
+  },
+  citizen: {
+    kind: "citizen",
+    name: "Capital Citizen",
+    role: "friendly",
+    interactLabel: "Talk-to",
+    examine: "A resident going about their day in the Capital City.",
+    wanderRadius: 2,
+    dialogue: [
+      "Have you visited the Grand Bank north of Royal Square?",
+      "The Golden Flagon tavern has a public kitchen if you need to cook or bake!",
+      "All six specialty shops flank the north market streets."
+    ]
+  },
   chicken: {
     kind: "chicken",
     name: "Chicken",

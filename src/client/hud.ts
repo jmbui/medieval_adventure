@@ -1,4 +1,4 @@
-import { COOKING_RECIPES } from "../shared/cooking.ts";
+import { BAKING_RECIPES, COOKING_RECIPES } from "../shared/cooking.ts";
 import {
   CRAFTING_RECIPES,
   POTTERY_COOKING_RECIPES,
@@ -41,6 +41,7 @@ export interface HudCallbacks {
   readonly onCommand: (cmd: ClientCommand) => void;
   readonly onSave: () => void;
   readonly onExport: () => void;
+  readonly onLogout: () => void;
 }
 
 type SidebarTab = "inventory" | "equipment" | "tools" | "spells" | "skills" | "settings";
@@ -357,7 +358,7 @@ export class GameHud {
             <div class="hud-actions">
               <button id="btn-save" type="button">Save Game</button>
               <button id="btn-export" type="button">Export JSON</button>
-              <button id="btn-reset" class="btn-danger" type="button">Reset Progress</button>
+              <button id="btn-logout" class="btn-danger" type="button">Log Out</button>
             </div>
             <label class="hud-toggle">
               <input id="toggle-debug" type="checkbox" />
@@ -461,8 +462,8 @@ export class GameHud {
     this.root
       .querySelector("#btn-export")!
       .addEventListener("click", () => this.callbacks.onExport());
-    this.root.querySelector("#btn-reset")!.addEventListener("click", () => {
-      this.callbacks.onCommand({ type: "reset_player" });
+    this.root.querySelector("#btn-logout")!.addEventListener("click", () => {
+      this.callbacks.onLogout();
     });
 
     const chatForm = this.root.querySelector("#hud-chat-form") as HTMLFormElement;
@@ -1079,8 +1080,12 @@ export class GameHud {
             ((p.homeTeleportReadyTick - snapshot.tick) * snapshot.tickMs) / 1000
           );
           metaLine = `Cooldown ${secs}s`;
-        } else {
+        } else if (spell.id === "home_teleport") {
           metaLine = `Utility • Free`;
+        } else if (unlocked) {
+          metaLine = `${spell.manaCost} Mp • ${runeSummary}`;
+        } else {
+          metaLine = `Requires Magic Lvl ${spell.requiredLevel}`;
         }
       } else if (unlocked) {
         metaLine = `${spell.manaCost} Mp • ${runeSummary} • Max ${spell.maxHit}`;
@@ -1495,6 +1500,42 @@ export class GameHud {
         dishList.appendChild(row);
       }
       this.stationBodyEl.appendChild(dishList);
+
+      const bakeHead = document.createElement("div");
+      bakeHead.className = "station-subhead";
+      bakeHead.textContent = "Baking (Flour):";
+      bakeHead.style.marginTop = "8px";
+      this.stationBodyEl.appendChild(bakeHead);
+
+      const bakeList = document.createElement("div");
+      bakeList.className = "station-recipe-list";
+      for (const recipe of BAKING_RECIPES) {
+        const outDef = ITEM_DEFS[recipe.outputItemId];
+        const hasAll = recipe.ingredients.every(
+          (ing) => this.countInInventory(snapshot, ing.itemId) >= ing.quantity
+        );
+        const canBake = p.skills.cooking.level >= recipe.requiredLevel && hasAll;
+        const ingText = recipe.ingredients
+          .map((ing) => `${ITEM_DEFS[ing.itemId].name} (${this.countInInventory(snapshot, ing.itemId)}/${ing.quantity})`)
+          .join(" + ");
+        const returnsNote = outDef.returnsItemId ? " • returns dish" : "";
+
+        const row = document.createElement("div");
+        row.className = canBake ? "station-recipe" : "station-recipe is-locked";
+        row.innerHTML = `
+          <span class="mini-icon">${renderItemIconSvg(recipe.outputItemId)}</span>
+          <div class="station-recipe-info">
+            <strong>${outDef.name} <small>Lvl ${recipe.requiredLevel} • +${recipe.healAmount} HP${returnsNote}</small></strong>
+            <span>${ingText}</span>
+          </div>
+          <button type="button" ${canBake ? "" : "disabled"}>Bake</button>
+        `;
+        row.querySelector("button")!.addEventListener("click", () => {
+          this.callbacks.onCommand({ type: "bake_item", outputItemId: recipe.outputItemId });
+        });
+        bakeList.appendChild(row);
+      }
+      this.stationBodyEl.appendChild(bakeList);
       return;
     }
 

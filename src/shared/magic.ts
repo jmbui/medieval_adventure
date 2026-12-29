@@ -56,9 +56,37 @@ export const STAFF_INFINITE_RUNES: Partial<Record<ItemId, RuneItemId>> = {
   staff_of_fire: "fire_rune"
 };
 
+export interface JewelryEnchantRecipe {
+  readonly spellId: SpellId;
+  readonly inputItemId: ItemId;
+  readonly outputItemId: ItemId;
+  readonly label: string;
+}
+
+export const JEWELRY_ENCHANT_RECIPES: Readonly<Partial<Record<SpellId, JewelryEnchantRecipe>>> = {
+  enchant_sapphire: {
+    spellId: "enchant_sapphire",
+    inputItemId: "sapphire_amulet",
+    outputItemId: "amulet_of_magic",
+    label: "Amulet of Magic"
+  },
+  enchant_emerald: {
+    spellId: "enchant_emerald",
+    inputItemId: "emerald_amulet",
+    outputItemId: "amulet_of_defence",
+    label: "Amulet of Defence"
+  },
+  enchant_ruby: {
+    spellId: "enchant_ruby",
+    inputItemId: "ruby_amulet",
+    outputItemId: "amulet_of_strength",
+    label: "Amulet of Strength"
+  }
+};
+
 /**
  * Canonical definitions for all elemental & combination Strike/Bolt spells
- * plus Home Teleport.
+ * plus Home Teleport and Jewelry Enchantment.
  */
 export const SPELL_DEFS: readonly SpellDef[] = [
   {
@@ -73,6 +101,54 @@ export const SPELL_DEFS: readonly SpellDef[] = [
     baseXp: 0,
     color: "#9fd6ff",
     description: "Returns you to the courtyard spawn (15s cooldown)."
+  },
+  {
+    id: "enchant_sapphire",
+    name: "Enchant Sapphire",
+    tier: "utility",
+    element: "water",
+    requiredLevel: 7,
+    manaCost: 2,
+    runes: [
+      { runeId: "water_rune", quantity: 1 },
+      { runeId: "air_rune", quantity: 1 }
+    ],
+    maxHit: 0,
+    baseXp: 17.5,
+    color: "#5aa7ff",
+    description: "Enchants a sapphire amulet into an Amulet of Magic."
+  },
+  {
+    id: "enchant_emerald",
+    name: "Enchant Emerald",
+    tier: "utility",
+    element: "earth",
+    requiredLevel: 27,
+    manaCost: 3,
+    runes: [
+      { runeId: "air_rune", quantity: 3 },
+      { runeId: "earth_rune", quantity: 1 }
+    ],
+    maxHit: 0,
+    baseXp: 37,
+    color: "#3fd67e",
+    description: "Enchants an emerald amulet into an Amulet of Defence."
+  },
+  {
+    id: "enchant_ruby",
+    name: "Enchant Ruby",
+    tier: "utility",
+    element: "fire",
+    requiredLevel: 49,
+    manaCost: 4,
+    runes: [
+      { runeId: "fire_rune", quantity: 5 },
+      { runeId: "earth_rune", quantity: 1 }
+    ],
+    maxHit: 0,
+    baseXp: 59,
+    color: "#ff5c6c",
+    description: "Enchants a ruby amulet into an Amulet of Strength."
   },
   // Strike tier (1 rune per element, Ice Strike uses 4 water runes)
   {

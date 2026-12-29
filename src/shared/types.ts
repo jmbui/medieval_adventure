@@ -46,6 +46,24 @@ export type WorldObjectKind =
   | "timber_wall"
   | "fence"
   | "lantern"
+  | "ship"
+  | "rail_track"
+  | "mine_cart"
+  | "hay_bale"
+  | "crate"
+  | "barrel"
+  | "market_stall"
+  | "range"
+  | "carpet"
+  | "dining_table"
+  | "chair"
+  | "throne"
+  | "armor_stand"
+  | "cupboard"
+  | "shelf"
+  | "bookshelf"
+  | "stairs_up"
+  | "stairs_down"
   | "rock"
   | "campfire";
 
@@ -224,6 +242,11 @@ export type CookedItemId =
   | "chicken_stew"
   | "meat_pie"
   | "fish_stew"
+  | "bread"
+  | "meat_pasty"
+  | "fish_pie"
+  | "hearty_pie"
+  | "lobster_pie"
   | "burnt_food";
 
 export type PotteryItemId =
@@ -254,7 +277,10 @@ export type CraftedGearItemId =
   | "leather_cape"
   | "sapphire_amulet"
   | "emerald_amulet"
-  | "ruby_amulet";
+  | "ruby_amulet"
+  | "amulet_of_magic"
+  | "amulet_of_defence"
+  | "amulet_of_strength";
 
 export type RuneItemId =
   | "air_rune"
@@ -265,6 +291,10 @@ export type RuneItemId =
 export type MagicGearItemId =
   | "wooden_staff"
   | "apprentice_staff"
+  | "apprentice_wand"
+  | "oak_wand"
+  | "willow_wand"
+  | "arcane_wand"
   | "staff_of_air"
   | "staff_of_water"
   | "staff_of_earth"
@@ -281,6 +311,9 @@ export type MagicGearItemId =
 
 export type SpellId =
   | "home_teleport"
+  | "enchant_sapphire"
+  | "enchant_emerald"
+  | "enchant_ruby"
   | "wind_strike"
   | "water_strike"
   | "earth_strike"
@@ -429,7 +462,14 @@ export type PlayerActionKind =
   | "fishing"
   | "fighting";
 
-export type ShopId = "general_store";
+export type ShopId =
+  | "general_store"
+  | "rune_magic_shop"
+  | "armor_shop"
+  | "shield_shop"
+  | "axe_shop"
+  | "archers_hut"
+  | "sword_shop";
 
 export type StationKind =
   | "furnace"
@@ -441,6 +481,8 @@ export type StationKind =
   | "chest"
   | "bank"
   | "shop";
+
+export type HitStyle = "melee" | "ranged" | "magic";
 
 export interface PlayerState {
   readonly id: string;
@@ -472,6 +514,7 @@ export interface PlayerState {
   targetNpcId: number | null;
   lastHitTick: number;
   lastHitDamage: number;
+  lastHitStyle?: HitStyle;
   inventory: (InventorySlot | null)[];
   equipment: Record<EquipmentSlot, InventorySlot | null>;
   toolBelt: Record<ToolBeltSlot, InventorySlot | null>;
@@ -489,6 +532,17 @@ export type NpcKind =
   | "banker"
   | "potter"
   | "guard"
+  | "sailor"
+  | "rune_merchant"
+  | "armorer"
+  | "shieldsmith"
+  | "axemaker"
+  | "fletcher"
+  | "swordsmith"
+  | "innkeeper"
+  | "king"
+  | "librarian"
+  | "citizen"
   | "chicken"
   | "cow"
   | "crab"
@@ -546,6 +600,7 @@ export interface NpcState {
   respawnAtTick: number;
   lastHitTick: number;
   lastHitDamage: number;
+  lastHitStyle?: HitStyle;
 }
 
 export interface BuildingRoof {
@@ -554,6 +609,7 @@ export interface BuildingRoof {
   readonly x1: number;
   readonly z1: number;
   readonly style: "thatch" | "slate" | "tile";
+  readonly stories?: 1 | 2 | 3;
   readonly doorX: number;
   readonly doorZ: number;
 }

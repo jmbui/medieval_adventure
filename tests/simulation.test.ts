@@ -115,6 +115,36 @@ describe("GameSimulation crafting & pottery", () => {
     assert.equal(sim.getSnapshot().player.inventory[pieSlot]?.itemId, "pie_dish");
   });
 
+  it("bakes flour into bread and fish pie at a campfire and returns the pie dish when eaten", () => {
+    const sim = new GameSimulation(2032);
+    const save = makeBaseSave();
+    save.inventory[0] = { itemId: "flour", quantity: 1 };
+    save.inventory[1] = { itemId: "flour", quantity: 1 };
+    save.inventory[2] = { itemId: "raw_trout", quantity: 1 };
+    save.inventory[3] = { itemId: "pie_dish", quantity: 1 };
+    save.skills.cooking = { xp: xpForLevel(18), level: 18 };
+    sim.enqueueCommand({ type: "load_save", save });
+
+    const campfire = sim.getSnapshot().objects.find((o) => o.kind === "campfire")!;
+    sim.enqueueCommand({ type: "interact_object", objectId: campfire.id });
+    advanceTicks(sim, 5);
+    assert.equal(sim.getSnapshot().player.activeStation, "cooking");
+
+    sim.enqueueCommand({ type: "bake_item", outputItemId: "bread" });
+    sim.enqueueCommand({ type: "bake_item", outputItemId: "fish_pie" });
+    advanceTicks(sim, 1);
+
+    const inv = sim.getSnapshot().player.inventory;
+    assert.ok(inv.some((s) => s?.itemId === "bread"));
+    const fishPieSlot = inv.findIndex((s) => s?.itemId === "fish_pie");
+    assert.ok(fishPieSlot >= 0);
+
+    // Eating fish pie returns the empty pie_dish.
+    sim.enqueueCommand({ type: "eat_item", slotIndex: fishPieSlot });
+    advanceTicks(sim, 1);
+    assert.equal(sim.getSnapshot().player.inventory[fishPieSlot]?.itemId, "pie_dish");
+  });
+
   it("crafts leather gear, cuts gems, and assembles amulets", () => {
     const sim = new GameSimulation(2032);
     const save = makeBaseSave();
@@ -510,18 +540,37 @@ describe("GameSimulation persistence & reset", () => {
     assert.equal(snap.player.skills.smithing.level, 15);
   });
 
-  it("resets player state cleanly", () => {
-    const sim = new GameSimulation(2032);
-    sim.enqueueCommand({ type: "drop_item", slotIndex: 0 });
-    advanceTicks(sim, 1);
-    assert.equal(sim.getSnapshot().groundItems.length, 1);
+  it("shares ground items, players, and world state across multiplayer sessions", () => {
+    const sim = new GameSimulation(2032, true);
+    sim.addPlayer("p-1", "Alice");
+    const bobInit = sim.addPlayer("p-2", "Bob");
+    const aliceSnap0 = sim.getSnapshotFor("p-1")!.snapshot;
 
-    sim.enqueueCommand({ type: "reset_player" });
-    const snap = sim.getSnapshot();
-    assert.equal(snap.groundItems.length, 0);
-    assert.equal(snap.player.x, SPAWN_TILE.x);
-    assert.equal(snap.player.z, SPAWN_TILE.z);
-    assert.equal(snap.player.inventory[0]?.itemId, "copper_sword");
+    assert.equal(aliceSnap0.otherPlayers?.length, 1);
+    assert.equal(aliceSnap0.otherPlayers?.[0].name, "Bob");
+    assert.equal(bobInit.snapshot.otherPlayers?.length, 1);
+    assert.equal(bobInit.snapshot.otherPlayers?.[0].name, "Alice");
+
+    // Alice drops an item and Bob sees the exact same ground item in the shared world.
+    sim.enqueueCommandFor("p-1", { type: "drop_item", slotIndex: 0 });
+    const tick1 = sim.stepSharedTick();
+    const aliceSnap = tick1.get("p-1")!.snapshot;
+    const bobSnap = tick1.get("p-2")!.snapshot;
+    assert.equal(aliceSnap.groundItems.length, 1);
+    assert.equal(bobSnap.groundItems.length, 1);
+    assert.equal(bobSnap.groundItems[0].id, aliceSnap.groundItems[0].id);
+
+    // Bob picks up Alice's dropped item and it disappears for both players.
+    const droppedId = aliceSnap.groundItems[0].id;
+    sim.enqueueCommandFor("p-2", { type: "pickup_item", groundItemId: droppedId });
+    const tick2 = sim.stepSharedTick();
+    assert.equal(tick2.get("p-1")!.snapshot.groundItems.length, 0);
+    assert.equal(tick2.get("p-2")!.snapshot.groundItems.length, 0);
+
+    // Removing Bob clears him from Alice's remote player list.
+    sim.removePlayer("p-2");
+    const tick3 = sim.stepSharedTick();
+    assert.equal(tick3.get("p-1")!.snapshot.otherPlayers?.length, 0);
   });
 
   it("keeps Magic locked until trained by Mage Alaric and supports mana + elemental casting", () => {
@@ -842,5 +891,30 @@ describe("GameSimulation persistence & reset", () => {
     advanceTicks(sim, 1);
     snap = sim.getSnapshot();
     assert.equal(snap.player.coins, coinsBefore);
+  });
+});
+
+describe("GameSimulation jewelry enchantment", () => {
+  it("enchants sapphire, emerald, and ruby amulets into stat-boosted amulets", () => {
+    const sim = new GameSimulation(2032);
+    const save = sim.exportSave();
+    save.magicUnlocked = true;
+    save.skills.magic = { xp: 100000, level: 50 };
+    save.currentMana = 20;
+    save.runePouch = { air_rune: 20, water_rune: 20, earth_rune: 20, fire_rune: 20 };
+    save.inventory[0] = { itemId: "sapphire_amulet", quantity: 1 };
+    save.inventory[1] = { itemId: "emerald_amulet", quantity: 1 };
+    save.inventory[2] = { itemId: "ruby_amulet", quantity: 1 };
+    sim.enqueueCommand({ type: "load_save", save });
+
+    sim.enqueueCommand({ type: "cast_utility_spell", spellId: "enchant_sapphire" });
+    sim.enqueueCommand({ type: "cast_utility_spell", spellId: "enchant_emerald" });
+    sim.enqueueCommand({ type: "cast_utility_spell", spellId: "enchant_ruby" });
+    advanceTicks(sim, 1);
+
+    const inv = sim.getSnapshot().player.inventory.map((s) => s?.itemId);
+    assert.ok(inv.includes("amulet_of_magic"));
+    assert.ok(inv.includes("amulet_of_defence"));
+    assert.ok(inv.includes("amulet_of_strength"));
   });
 });

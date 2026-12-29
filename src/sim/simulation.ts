@@ -1,4 +1,4 @@
-import { COOKING_RECIPES } from "../shared/cooking.ts";
+import { BAKING_RECIPES, COOKING_RECIPES } from "../shared/cooking.ts";
 import {
   CRAFTING_RECIPES,
   POTTERY_COOKING_RECIPES,
@@ -25,6 +25,7 @@ import { getFiremakingRecipe } from "../shared/firemaking.ts";
 import { getArrowAssemblyInfo, WOODCRAFT_RECIPES } from "../shared/fletching.ts";
 import {
   HOME_TELEPORT_COOLDOWN_TICKS,
+  JEWELRY_ENCHANT_RECIPES,
   MAGIC_COMBAT_RANGE,
   SPELL_BY_ID,
   STAFF_INFINITE_RUNES,
@@ -51,7 +52,9 @@ import type {
   GroundItemState,
   InventorySlot,
   ItemId,
+  NpcState,
   PlayerState,
+  RemotePlayerSnapshot,
   RuneItemId,
   SavedGameState,
   SkillId,
@@ -66,6 +69,25 @@ import { generateStarterChunk } from "./world.ts";
 import { getGlobalSpawnTile } from "./worldMap.ts";
 import { WorldStream } from "./worldStream.ts";
 
+interface PlayerRuntime {
+  readonly id: string;
+  player: PlayerState;
+  walkQueue: TileCoord[];
+  pendingObjectId: number | null;
+  pendingFireId: number | null;
+  pendingNpcId: number | null;
+  combatNpcId: number | null;
+  attackCooldownTicks: number;
+  npcRetaliateCooldownTicks: number;
+  pendingGroundItemId: number | null;
+  npcDialogueIndex: Map<number, number>;
+  chopProgressTicks: number;
+  prayerDrainAccum: number;
+  currentRegionLabel: string;
+  commandQueue: ClientCommand[];
+  eventsThisTick: GameEvent[];
+}
+
 /**
  * Authoritative tick-based game simulation.
  *
@@ -79,8 +101,8 @@ export class GameSimulation {
   private readonly spawnTile: TileCoord;
   private currentRegionLabel = "";
   private tick = 0;
-  private readonly commandQueue: ClientCommand[] = [];
-  private readonly eventsThisTick: GameEvent[] = [];
+  private commandQueue: ClientCommand[] = [];
+  private eventsThisTick: GameEvent[] = [];
   private readonly listeners = new Set<(payload: TickPayload) => void>();
 
   private player: PlayerState;
@@ -92,7 +114,7 @@ export class GameSimulation {
   private attackCooldownTicks = 0;
   private npcRetaliateCooldownTicks = 0;
   private pendingGroundItemId: number | null = null;
-  private readonly npcDialogueIndex = new Map<number, number>();
+  private npcDialogueIndex = new Map<number, number>();
   private chopProgressTicks = 0;
   private prayerDrainAccum = 0;
   private fires: FireState[] = [];
@@ -101,6 +123,7 @@ export class GameSimulation {
   private nextGroundItemId = 1;
   private spellCasts: SpellCastState[] = [];
   private nextSpellCastId = 1;
+  private readonly sharedPlayers = new Map<string, PlayerRuntime>();
 
   private intervalId: ReturnType<typeof setInterval> | null = null;
 
@@ -266,25 +289,6 @@ export class GameSimulation {
     // Immediate state-management commands execute without waiting a full tick.
     if (command.type === "load_save") {
       this.applySave(command.save);
-      this.emitTick();
-      return;
-    }
-    if (command.type === "reset_player") {
-      this.player = this.createDefaultPlayer();
-      this.walkQueue = [];
-      this.pendingObjectId = null;
-      this.pendingFireId = null;
-      this.pendingNpcId = null;
-      this.combatNpcId = null;
-      this.attackCooldownTicks = 0;
-      this.npcRetaliateCooldownTicks = 0;
-      this.pendingGroundItemId = null;
-      this.chopProgressTicks = 0;
-      this.prayerDrainAccum = 0;
-      this.fires = [];
-      this.groundItems = [];
-      this.spellCasts = [];
-      this.pushEvent("info", "Player progress reset.");
       this.emitTick();
       return;
     }
@@ -753,7 +757,374 @@ export class GameSimulation {
       this.player.action = "idle";
     }
 
-    this.emitTick();
+    if (this.listeners.size > 0) {
+      this.emitTick();
+    }
+  }
+
+  private loadPlayerContext(ctx: PlayerRuntime): void {
+    this.player = ctx.player;
+    this.walkQueue = ctx.walkQueue;
+    this.pendingObjectId = ctx.pendingObjectId;
+    this.pendingFireId = ctx.pendingFireId;
+    this.pendingNpcId = ctx.pendingNpcId;
+    this.combatNpcId = ctx.combatNpcId;
+    this.attackCooldownTicks = ctx.attackCooldownTicks;
+    this.npcRetaliateCooldownTicks = ctx.npcRetaliateCooldownTicks;
+    this.pendingGroundItemId = ctx.pendingGroundItemId;
+    this.npcDialogueIndex = ctx.npcDialogueIndex;
+    this.chopProgressTicks = ctx.chopProgressTicks;
+    this.prayerDrainAccum = ctx.prayerDrainAccum;
+    this.currentRegionLabel = ctx.currentRegionLabel;
+    this.commandQueue = ctx.commandQueue;
+    this.eventsThisTick = ctx.eventsThisTick;
+    if (this.worldStream) {
+      this.worldStream.ensureWindowAround(this.player.x, this.player.z);
+      this.world = this.worldStream.toActiveWorldChunk();
+    }
+  }
+
+  private savePlayerContext(ctx: PlayerRuntime): void {
+    ctx.player = this.player;
+    ctx.walkQueue = this.walkQueue;
+    ctx.pendingObjectId = this.pendingObjectId;
+    ctx.pendingFireId = this.pendingFireId;
+    ctx.pendingNpcId = this.pendingNpcId;
+    ctx.combatNpcId = this.combatNpcId;
+    ctx.attackCooldownTicks = this.attackCooldownTicks;
+    ctx.npcRetaliateCooldownTicks = this.npcRetaliateCooldownTicks;
+    ctx.pendingGroundItemId = this.pendingGroundItemId;
+    ctx.npcDialogueIndex = this.npcDialogueIndex;
+    ctx.chopProgressTicks = this.chopProgressTicks;
+    ctx.prayerDrainAccum = this.prayerDrainAccum;
+    ctx.currentRegionLabel = this.currentRegionLabel;
+    ctx.commandQueue = this.commandQueue;
+    ctx.eventsThisTick = this.eventsThisTick;
+  }
+
+  public addPlayer(
+    id: string,
+    name: string,
+    save?: SavedGameState
+  ): { snapshot: GameSnapshot; world: WorldChunk } {
+    const player = this.createDefaultPlayer();
+    (player as { id: string }).id = id;
+    (player as { name: string }).name = name;
+    const ctx: PlayerRuntime = {
+      id,
+      player,
+      walkQueue: [],
+      pendingObjectId: null,
+      pendingFireId: null,
+      pendingNpcId: null,
+      combatNpcId: null,
+      attackCooldownTicks: 0,
+      npcRetaliateCooldownTicks: 0,
+      pendingGroundItemId: null,
+      npcDialogueIndex: new Map<number, number>(),
+      chopProgressTicks: 0,
+      prayerDrainAccum: 0,
+      currentRegionLabel: this.worldStream
+        ? this.worldStream.getRegionAt(player.x, player.z).label
+        : "",
+      commandQueue: [],
+      eventsThisTick: []
+    };
+    this.sharedPlayers.set(id, ctx);
+    if (save) {
+      this.loadPlayerContext(ctx);
+      this.applySave(save);
+      this.eventsThisTick.length = 0;
+      this.savePlayerContext(ctx);
+    }
+    return this.getSnapshotFor(id)!;
+  }
+
+  public removePlayer(id: string): void {
+    this.sharedPlayers.delete(id);
+  }
+
+  public setPlayerNameFor(id: string, name: string): void {
+    const ctx = this.sharedPlayers.get(id);
+    if (!ctx) return;
+    (ctx.player as { name: string }).name = name;
+  }
+
+  public enqueueCommandFor(id: string, command: ClientCommand): void {
+    const ctx = this.sharedPlayers.get(id);
+    if (!ctx) return;
+    this.loadPlayerContext(ctx);
+    if (command.type === "load_save") {
+      this.applySave(command.save);
+    } else if (command.type === "close_station") {
+      this.player.activeStation = null;
+    } else if (command.type === "open_fletching") {
+      if (!this.hasKnife()) {
+        this.pushEvent("warning", "You need a knife on your tool belt or in your bag to fletch.");
+      } else {
+        this.player.activeStation = "fletching";
+      }
+    } else if (command.type === "open_crafting") {
+      if (!this.hasNeedle() && !this.hasChisel()) {
+        this.pushEvent("warning", "You need a needle or chisel on your tool belt or in your bag to craft.");
+      } else {
+        this.player.activeStation = "crafting";
+      }
+    } else {
+      this.commandQueue.push(command);
+    }
+    this.savePlayerContext(ctx);
+  }
+
+  public getSnapshotFor(id: string): { snapshot: GameSnapshot; world: WorldChunk } | undefined {
+    const ctx = this.sharedPlayers.get(id);
+    if (!ctx) return undefined;
+    this.loadPlayerContext(ctx);
+    const otherPlayers = this.buildRemotePlayers(id);
+    const snap = this.getSnapshot();
+    const world = this.world;
+    this.savePlayerContext(ctx);
+    return {
+      snapshot: { ...snap, otherPlayers },
+      world
+    };
+  }
+
+  public exportSaveFor(id: string): SavedGameState | undefined {
+    const ctx = this.sharedPlayers.get(id);
+    if (!ctx) return undefined;
+    this.loadPlayerContext(ctx);
+    const save = this.exportSave();
+    this.savePlayerContext(ctx);
+    return save;
+  }
+
+  private buildRemotePlayers(excludeId: string): RemotePlayerSnapshot[] {
+    const list: RemotePlayerSnapshot[] = [];
+    for (const other of this.sharedPlayers.values()) {
+      if (other.id === excludeId) continue;
+      list.push({
+        id: other.id,
+        name: other.player.name,
+        x: other.player.x,
+        z: other.player.z,
+        prevX: other.player.prevX,
+        prevZ: other.player.prevZ,
+        facingAngle: other.player.facingAngle,
+        action: other.player.action,
+        currentHp: other.player.currentHp,
+        maxHp: other.player.skills.hitpoints.level
+      });
+    }
+    return list;
+  }
+
+  /**
+   * Advance the shared authoritative world by one tick across all connected players.
+   * All players share depleted resources, NPCs, ground items, lit fires, and spell casts.
+   */
+  public stepSharedTick(): Map<string, { snapshot: GameSnapshot; events: GameEvent[]; world: WorldChunk }> {
+    const results = new Map<string, { snapshot: GameSnapshot; events: GameEvent[]; world: WorldChunk }>();
+    if (this.sharedPlayers.size === 0) {
+      return results;
+    }
+
+    this.tick += 1;
+
+    // Gather unique world objects and NPCs across all active player chunk windows.
+    const uniqueObjects = new Set<WorldObjectState>();
+    const uniqueNpcs = new Set<NpcState>();
+    const busyNpcIds = new Set<number>();
+    const occupiedPlayerTiles = new Set<string>();
+
+    for (const ctx of this.sharedPlayers.values()) {
+      ctx.player.prevX = ctx.player.x;
+      ctx.player.prevZ = ctx.player.z;
+      occupiedPlayerTiles.add(`${ctx.player.x},${ctx.player.z}`);
+      if (ctx.pendingNpcId !== null) busyNpcIds.add(ctx.pendingNpcId);
+      if (ctx.combatNpcId !== null) busyNpcIds.add(ctx.combatNpcId);
+      if (this.worldStream) {
+        this.worldStream.ensureWindowAround(ctx.player.x, ctx.player.z);
+        for (const obj of this.worldStream.activeObjects) {
+          uniqueObjects.add(obj);
+        }
+        for (const npc of this.worldStream.activeNpcs) {
+          uniqueNpcs.add(npc);
+        }
+      }
+    }
+
+    const objectsToTick = this.worldStream ? uniqueObjects : this.world.objects;
+    for (const obj of objectsToTick) {
+      if (obj.depleted && this.tick >= obj.respawnAtTick) {
+        obj.depleted = false;
+        obj.respawnAtTick = 0;
+      }
+    }
+
+    // Despawn expired ground items once globally and clear matching pending refs.
+    if (this.groundItems.length > 0) {
+      const remaining: GroundItemState[] = [];
+      const expiredIds = new Set<number>();
+      for (const item of this.groundItems) {
+        if (this.tick >= item.despawnAtTick) {
+          expiredIds.add(item.id);
+        } else {
+          remaining.push(item);
+        }
+      }
+      if (expiredIds.size > 0) {
+        for (const ctx of this.sharedPlayers.values()) {
+          if (ctx.pendingGroundItemId !== null && expiredIds.has(ctx.pendingGroundItemId)) {
+            ctx.pendingGroundItemId = null;
+          }
+        }
+      }
+      this.groundItems = remaining;
+    }
+
+    // Extinguish expired fires once globally and clear matching pending refs.
+    if (this.fires.length > 0) {
+      const remainingFires: FireState[] = [];
+      const expiredFireIds = new Set<number>();
+      for (const fire of this.fires) {
+        if (this.tick >= fire.extinguishAtTick) {
+          expiredFireIds.add(fire.id);
+        } else {
+          remainingFires.push(fire);
+        }
+      }
+      if (expiredFireIds.size > 0) {
+        for (const ctx of this.sharedPlayers.values()) {
+          if (ctx.pendingFireId !== null && expiredFireIds.has(ctx.pendingFireId)) {
+            ctx.pendingFireId = null;
+          }
+        }
+      }
+      this.fires = remainingFires;
+    }
+
+    // Step shared NPCs once across all loaded player windows.
+    const npcsArray = this.worldStream ? Array.from(uniqueNpcs) : this.world.npcs;
+    this.stepSharedNpcs(npcsArray, busyNpcIds, occupiedPlayerTiles);
+
+    // Expire old spell projectile traces once globally.
+    if (this.spellCasts.length > 0) {
+      this.spellCasts = this.spellCasts.filter((cast) => this.tick - cast.castAtTick <= 2);
+    }
+
+    // Advance each player's actions, combat, regeneration, and movement against shared state.
+    for (const ctx of this.sharedPlayers.values()) {
+      this.loadPlayerContext(ctx);
+      this.stepPlayerTickBody();
+      this.savePlayerContext(ctx);
+    }
+
+    // Emit fresh snapshots including up-to-date positions of all other players.
+    for (const ctx of this.sharedPlayers.values()) {
+      this.loadPlayerContext(ctx);
+      const otherPlayers = this.buildRemotePlayers(ctx.id);
+      const snap = this.getSnapshot();
+      const events = this.eventsThisTick.splice(0);
+      const world = this.world;
+      this.savePlayerContext(ctx);
+      results.set(ctx.id, {
+        snapshot: { ...snap, otherPlayers },
+        events,
+        world
+      });
+    }
+
+    return results;
+  }
+
+  private stepPlayerTickBody(): void {
+    // Passive HP regeneration scaled by Hitpoints level when out of combat.
+    const hpRegenInterval = computeHpRegenIntervalTicks(this.player.skills.hitpoints.level);
+    if (
+      this.combatNpcId === null &&
+      this.tick % hpRegenInterval === 0 &&
+      this.player.currentHp < this.player.skills.hitpoints.level
+    ) {
+      this.player.currentHp += 1;
+    }
+
+    // Passive Mana regeneration scaled by Magic level when Magic is unlocked.
+    const maxMana = this.getMaxMana();
+    const manaRegenInterval = computeManaRegenIntervalTicks(this.player.skills.magic.level);
+    if (this.player.currentMana > maxMana) {
+      this.player.currentMana = maxMana;
+    } else if (
+      this.player.magicUnlocked &&
+      this.tick % manaRegenInterval === 0 &&
+      this.player.currentMana < maxMana
+    ) {
+      this.player.currentMana += 1;
+    }
+
+    // Drain Prayer points while any prayer is active.
+    if (this.player.activePrayers.length > 0) {
+      let totalDrain = 0;
+      for (const prayerId of this.player.activePrayers) {
+        totalDrain += getPrayerDef(prayerId).drainPerTick;
+      }
+      this.prayerDrainAccum += totalDrain;
+      if (this.prayerDrainAccum >= 1) {
+        const drop = Math.floor(this.prayerDrainAccum);
+        this.prayerDrainAccum -= drop;
+        this.player.currentPrayer = Math.max(0, this.player.currentPrayer - drop);
+        if (this.player.currentPrayer === 0) {
+          this.player.activePrayers = [];
+          this.prayerDrainAccum = 0;
+          this.pushEvent("warning", "You have run out of Prayer points! Visit the altar to recharge.");
+        }
+      }
+    }
+
+    if (this.attackCooldownTicks > 0) {
+      this.attackCooldownTicks -= 1;
+    }
+    if (this.npcRetaliateCooldownTicks > 0) {
+      this.npcRetaliateCooldownTicks -= 1;
+    }
+
+    // Process queued client commands (latest movement/interaction wins).
+    while (this.commandQueue.length > 0) {
+      const cmd = this.commandQueue.shift()!;
+      this.handleCommand(cmd);
+    }
+
+    // Advance walking by 1 tile per tick.
+    if (this.walkQueue.length > 0) {
+      const nextStep = this.walkQueue.shift()!;
+      if (this.isTileWalkable(nextStep.x, nextStep.z)) {
+        const dx = nextStep.x - this.player.x;
+        const dz = nextStep.z - this.player.z;
+        this.player.facingAngle = Math.atan2(dx, dz);
+        this.player.x = nextStep.x;
+        this.player.z = nextStep.z;
+        this.player.action = "walking";
+        this.syncWorldWindow(true);
+      } else {
+        this.walkQueue = [];
+        this.player.action = "idle";
+      }
+    }
+
+    // Advance combat or pending pickup, NPC interaction, fire interaction, or object interaction.
+    if (this.combatNpcId !== null) {
+      this.processCombatStep(this.combatNpcId);
+    } else if (this.walkQueue.length === 0 && this.pendingGroundItemId !== null) {
+      this.processGroundItemPickup(this.pendingGroundItemId);
+    } else if (this.walkQueue.length === 0 && this.pendingNpcId !== null) {
+      this.processNpcInteraction(this.pendingNpcId);
+    } else if (this.walkQueue.length === 0 && this.pendingFireId !== null) {
+      this.processFireInteraction(this.pendingFireId);
+    } else if (this.walkQueue.length === 0 && this.pendingObjectId !== null) {
+      this.processObjectInteraction(this.pendingObjectId);
+    } else if (this.walkQueue.length === 0 && this.player.action === "walking") {
+      this.player.action = "idle";
+    }
   }
 
   private handleCommand(cmd: ClientCommand): void {
@@ -792,6 +1163,9 @@ export class GameSimulation {
           obj.kind === "anvil" ||
           obj.kind === "potter_wheel" ||
           obj.kind === "campfire" ||
+          obj.kind === "range" ||
+          obj.kind === "stairs_up" ||
+          obj.kind === "stairs_down" ||
           obj.kind === "altar" ||
           obj.kind === "well" ||
           obj.kind === "grain_mill" ||
@@ -1449,6 +1823,41 @@ export class GameSimulation {
         break;
       }
 
+      case "bake_item": {
+        if (this.player.activeStation !== "cooking") {
+          this.pushEvent("warning", "Walk to a fire or campfire to bake this item.");
+          return;
+        }
+        const recipe = BAKING_RECIPES.find((r) => r.outputItemId === cmd.outputItemId);
+        if (!recipe) {
+          return;
+        }
+        const outDef = ITEM_DEFS[recipe.outputItemId];
+        if (this.player.skills.cooking.level < recipe.requiredLevel) {
+          this.pushEvent(
+            "warning",
+            `You need a Cooking level of ${recipe.requiredLevel} to bake ${outDef.name.toLowerCase()}.`
+          );
+          return;
+        }
+        for (const ing of recipe.ingredients) {
+          if (this.countItemInInventory(ing.itemId) < ing.quantity) {
+            this.pushEvent(
+              "warning",
+              `You need ${ing.quantity}× ${ITEM_DEFS[ing.itemId].name.toLowerCase()} to bake ${outDef.name.toLowerCase()}.`
+            );
+            return;
+          }
+        }
+        for (const ing of recipe.ingredients) {
+          this.consumeItemFromInventory(ing.itemId, ing.quantity);
+        }
+        this.addItemToInventory(recipe.outputItemId, 1);
+        this.grantXp("cooking", recipe.xpReward);
+        this.pushEvent("info", `You bake a fresh ${outDef.name.toLowerCase()}!`);
+        break;
+      }
+
       case "fletch_item": {
         if (!this.hasKnife()) {
           this.pushEvent("warning", "You need a knife on your tool belt or in your bag to fletch.");
@@ -1764,6 +2173,54 @@ export class GameSimulation {
           this.player.prevZ = this.spawnTile.z;
           this.syncWorldWindow(true);
           this.pushEvent("skill", "You weave a Home Teleport and return to the courtyard.");
+          break;
+        }
+        const enchant = JEWELRY_ENCHANT_RECIPES[spell.id];
+        if (enchant) {
+          if (this.player.skills.magic.level < spell.requiredLevel) {
+            this.pushEvent(
+              "warning",
+              `You need Magic level ${spell.requiredLevel} to cast ${spell.name}.`
+            );
+            break;
+          }
+          if (this.countItemInInventory(enchant.inputItemId) < 1) {
+            const inputDef = ITEM_DEFS[enchant.inputItemId];
+            this.pushEvent(
+              "warning",
+              `You need a ${inputDef.name.toLowerCase()} in your bag to cast ${spell.name}.`
+            );
+            break;
+          }
+          if (this.player.currentMana < spell.manaCost) {
+            this.pushEvent("warning", `You need ${spell.manaCost} Mana to cast ${spell.name}.`);
+            break;
+          }
+          const weapon = this.player.equipment.weapon;
+          const infiniteRune = weapon ? STAFF_INFINITE_RUNES[weapon.itemId] : undefined;
+          let missingRune = false;
+          for (const rc of spell.runes) {
+            if (infiniteRune === rc.runeId) continue;
+            if (this.countAvailableRunes(rc.runeId) < rc.quantity) {
+              const runeName = ITEM_DEFS[rc.runeId].name.toLowerCase();
+              this.pushEvent("warning", `You need ${rc.quantity}× ${runeName} to cast ${spell.name}.`);
+              missingRune = true;
+              break;
+            }
+          }
+          if (missingRune) break;
+          this.player.currentMana -= spell.manaCost;
+          for (const rc of spell.runes) {
+            if (infiniteRune === rc.runeId) continue;
+            this.consumeRunes(rc.runeId, rc.quantity);
+          }
+          this.consumeItemFromInventory(enchant.inputItemId, 1);
+          this.addItemToInventory(enchant.outputItemId, 1);
+          this.grantXp("magic", spell.baseXp);
+          this.pushEvent(
+            "skill",
+            `Your spell awakens an ${enchant.label}! (+${spell.baseXp} Magic XP)`
+          );
         }
         break;
       }
@@ -2083,13 +2540,22 @@ export class GameSimulation {
         }
         break;
       }
-
-      case "reset_player":
-        break;
     }
   }
 
   private stepNpcs(): void {
+    const busyNpcIds = new Set<number>();
+    if (this.pendingNpcId !== null) busyNpcIds.add(this.pendingNpcId);
+    if (this.combatNpcId !== null) busyNpcIds.add(this.combatNpcId);
+    const occupiedPlayerTiles = new Set<string>([`${this.player.x},${this.player.z}`]);
+    this.stepSharedNpcs(this.world.npcs, busyNpcIds, occupiedPlayerTiles);
+  }
+
+  private stepSharedNpcs(
+    npcs: NpcState[],
+    busyNpcIds: Set<number>,
+    occupiedPlayerTiles: Set<string>
+  ): void {
     const dirs: readonly [number, number][] = [
       [1, 0],
       [-1, 0],
@@ -2097,7 +2563,7 @@ export class GameSimulation {
       [0, -1]
     ];
 
-    for (const npc of this.world.npcs) {
+    for (const npc of npcs) {
       npc.prevX = npc.x;
       npc.prevZ = npc.z;
 
@@ -2114,8 +2580,8 @@ export class GameSimulation {
         continue;
       }
 
-      // Pause wandering while talking or actively fighting the player.
-      if (this.pendingNpcId === npc.id || this.combatNpcId === npc.id) {
+      // Pause wandering while talking or actively fighting any player.
+      if (busyNpcIds.has(npc.id)) {
         continue;
       }
 
@@ -2133,13 +2599,13 @@ export class GameSimulation {
         if (Math.abs(nx - npc.homeX) > def.wanderRadius || Math.abs(nz - npc.homeZ) > def.wanderRadius) {
           continue;
         }
-        if (nx === this.player.x && nz === this.player.z) {
+        if (occupiedPlayerTiles.has(`${nx},${nz}`)) {
           continue;
         }
         if (!this.isTileWalkable(nx, nz)) {
           continue;
         }
-        const occupiedByNpc = this.world.npcs.some(
+        const occupiedByNpc = npcs.some(
           (other) => !other.dead && other.id !== npc.id && other.x === nx && other.z === nz
         );
         if (occupiedByNpc) {
@@ -2369,6 +2835,7 @@ export class GameSimulation {
       npc.hp = Math.max(0, npc.hp - dmg);
       npc.lastHitTick = this.tick;
       npc.lastHitDamage = dmg;
+      npc.lastHitStyle = usingMagic ? "magic" : usingBow ? "ranged" : "melee";
 
       if (usingMagic && activeSpell) {
         if (dmg > 0) {
@@ -2441,6 +2908,7 @@ export class GameSimulation {
         this.player.currentHp = Math.max(0, this.player.currentHp - dmg);
         this.player.lastHitTick = this.tick;
         this.player.lastHitDamage = dmg;
+        this.player.lastHitStyle = "melee";
         this.grantXp("defence", dmg * 2);
         this.pushEvent("warning", `The ${def.name.toLowerCase()} hits you for ${dmg} damage!`);
 
@@ -2459,6 +2927,11 @@ export class GameSimulation {
           this.walkQueue = [];
           this.pushEvent("warning", "Oh dear, you are dead! You wake up back at the courtyard.");
         }
+      } else {
+        // Record blocked/missed hit so clients can display a 0 hit-splat.
+        this.player.lastHitTick = this.tick;
+        this.player.lastHitDamage = 0;
+        this.player.lastHitStyle = "melee";
       }
     }
   }
@@ -2694,17 +3167,66 @@ export class GameSimulation {
       return;
     }
 
+    if (obj.kind === "stairs_up" || obj.kind === "stairs_down") {
+      let destX = 208;
+      let destZ = 26;
+      let message = "You climb the stairs to the Upper Floor of King's Castle.";
+
+      if (obj.x >= 300 && obj.z >= 320) {
+        // Starter Town Bank Hall <-> Starter Bank Vault Basement
+        if (obj.kind === "stairs_down") {
+          destX = 313;
+          destZ = 327;
+          message = "You descend into the Starter Town Bank Vault basement.";
+        } else {
+          destX = 306;
+          destZ = 331;
+          message = "You ascend back to the Starter Town Bank Hall.";
+        }
+      } else if (obj.x >= 160 && obj.x <= 190 && obj.z >= 40 && obj.z <= 65) {
+        // Capital City Grand Bank <-> Grand Bank Vault Basement
+        if (obj.kind === "stairs_down") {
+          destX = 164;
+          destZ = 47;
+          message = "You descend into the Grand Bank Vault basement.";
+        } else {
+          destX = 183;
+          destZ = 54;
+          message = "You ascend back to the Grand Bank.";
+        }
+      } else if (obj.kind === "stairs_down") {
+        // King's Castle Floor 2 -> Floor 1
+        destX = 194;
+        destZ = 31;
+        message = "You descend the stairs to the Ground Floor of King's Castle.";
+      }
+
+      this.walkQueue = [];
+      this.pendingObjectId = null;
+      this.player.targetObjectId = null;
+      this.player.activeStation = null;
+      this.player.action = "idle";
+      this.player.x = destX;
+      this.player.z = destZ;
+      this.player.prevX = destX;
+      this.player.prevZ = destZ;
+      this.syncWorldWindow(true);
+      this.pushEvent("info", message);
+      return;
+    }
+
     if (
       obj.kind === "furnace" ||
       obj.kind === "anvil" ||
       obj.kind === "potter_wheel" ||
       obj.kind === "campfire" ||
+      obj.kind === "range" ||
       obj.kind === "chest" ||
       obj.kind === "bank_booth"
     ) {
       this.player.facingAngle = Math.atan2(dx, dz);
       this.player.activeStation =
-        obj.kind === "campfire"
+        obj.kind === "campfire" || obj.kind === "range"
           ? "cooking"
           : obj.kind === "bank_booth"
             ? "bank"

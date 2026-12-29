@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { ITEM_DEFS, TICK_MS, WORLD_OBJECT_DEFS } from "../shared/data.ts";
+import { SPELL_BY_ID } from "../shared/magic.ts";
 import { NPC_DEFS } from "../shared/npcs.ts";
 import type { ClientCommand } from "../shared/protocol.ts";
 import type {
@@ -83,13 +84,31 @@ export class GameRenderer {
       startTimeMs: number;
     }
   >();
+  private readonly hitSplatGroup = new THREE.Group();
+  private readonly hitSplats: {
+    sprite: THREE.Sprite;
+    material: THREE.SpriteMaterial;
+    texture: THREE.CanvasTexture;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    startTimeMs: number;
+  }[] = [];
+  private hitSplatInitialized = false;
+  private lastSeenPlayerHitTick = -10;
+  private readonly lastSeenNpcHitTicks = new Map<number, number>();
   private readonly npcVisuals = new Map<number, THREE.Group>();
   private readonly npcHpBars = new Map<number, { barGroup: THREE.Group; fill: THREE.Mesh }>();
   private readonly npcHitMeshes: THREE.Mesh[] = [];
   private readonly remotePlayerGroup = new THREE.Group();
   private readonly remotePlayerVisuals = new Map<string, THREE.Group>();
+  private readonly remotePlayerRigs = new Map<
+    string,
+    { armL: THREE.Group; armR: THREE.Group; legL: THREE.Group; legR: THREE.Group }
+  >();
   private readonly buildingRoofVisuals: { readonly roof: BuildingRoof; readonly mesh: THREE.Object3D }[] = [];
   private readonly windmillRotors: THREE.Object3D[] = [];
+  private readonly bobbingShips: { readonly group: THREE.Object3D; readonly baseY: number; readonly phase: number }[] = [];
   private readonly terrainMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly sharedTileGeo = new THREE.BoxGeometry(1, 0.6, 1);
   private readonly tileElevations = new Map<string, number>();
@@ -106,8 +125,32 @@ export class GameRenderer {
   );
   private readonly playerArmRight = new THREE.Group();
   private readonly playerArmLeft = new THREE.Group();
+  private readonly playerLegRight = new THREE.Group();
+  private readonly playerLegLeft = new THREE.Group();
   private readonly weaponMount = new THREE.Group();
   private readonly shieldMount = new THREE.Group();
+  private readonly swingArcMat = new THREE.MeshBasicMaterial({
+    color: 0xf4f7fb,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  private readonly swingArcMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 0.92, 16, 1, -Math.PI * 0.45, Math.PI * 0.9),
+    this.swingArcMat
+  );
+  private readonly castRingMat = new THREE.MeshBasicMaterial({
+    color: 0x6ec6ff,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false
+  });
+  private readonly castRingMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.16, 0.34, 16),
+    this.castRingMat
+  );
   private readonly playerQuiverGroup = new THREE.Group();
   private readonly playerQuiverTipMat = new THREE.MeshStandardMaterial({
     color: 0xc87542,
@@ -173,6 +216,11 @@ export class GameRenderer {
 
   private latestSnapshot: GameSnapshot | null = null;
   private lastTickTimeMs = performance.now();
+  private lastFrameTimeMs = performance.now();
+  private playerHitSeenTick = -1;
+  private playerHitStartMs = -1000;
+  private readonly npcHitAnim = new Map<number, { tick: number; startMs: number }>();
+  private readonly npcDeathStartMs = new Map<number, number>();
   private animationFrameId: number | null = null;
 
   // Orbit camera parameters.
@@ -213,6 +261,7 @@ export class GameRenderer {
     this.scene.add(this.groundItemGroup);
     this.scene.add(this.fireGroup);
     this.scene.add(this.spellCastGroup);
+    this.scene.add(this.hitSplatGroup);
     this.scene.add(this.remotePlayerGroup);
 
     this.setupLighting();
@@ -268,6 +317,7 @@ export class GameRenderer {
     this.npcHitMeshes.length = 0;
     this.buildingRoofVisuals.length = 0;
     this.windmillRotors.length = 0;
+    this.bobbingShips.length = 0;
     this.tileElevations.clear();
   }
 
@@ -329,8 +379,10 @@ export class GameRenderer {
 
     if (world.roofs) {
       for (const roof of world.roofs) {
+        const floorGroup = this.createFloorVisual(roof);
         const roofGroup = this.createRoofVisual(roof);
         const lanternGroup = this.createHangingLanternVisual(roof);
+        this.worldGroup.add(floorGroup);
         this.worldGroup.add(roofGroup);
         this.worldGroup.add(lanternGroup);
         this.buildingRoofVisuals.push({ roof, mesh: roofGroup });
@@ -338,8 +390,88 @@ export class GameRenderer {
     }
   }
 
+  private floorMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+
+  private getFloorMaterial(style: BuildingRoof["style"]): THREE.MeshStandardMaterial {
+    const isStone = style === "slate";
+    const key = isStone ? "stone" : "wood";
+    const cached = this.floorMaterialCache.get(key);
+    if (cached) return cached;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext("2d")!;
+    if (isStone) {
+      ctx.fillStyle = "#6e6b65";
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.strokeStyle = "#4f4d48";
+      ctx.lineWidth = 3;
+      for (let y = 0; y < 128; y += 32) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(128, y);
+        ctx.stroke();
+        const offset = (y / 32) % 2 === 0 ? 0 : 16;
+        for (let x = offset; x < 128; x += 32) {
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x, y + 32);
+          ctx.stroke();
+        }
+      }
+    } else {
+      ctx.fillStyle = "#8c653d";
+      ctx.fillRect(0, 0, 128, 128);
+      for (let y = 0; y < 128; y += 16) {
+        ctx.fillStyle = y % 32 === 0 ? "rgba(255,235,200,0.06)" : "rgba(40,22,8,0.08)";
+        ctx.fillRect(0, y, 128, 16);
+        ctx.strokeStyle = "#5b3e22";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(128, y);
+        ctx.stroke();
+      }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({
+      map: texture,
+      roughness: isStone ? 0.9 : 0.82,
+      metalness: 0.04
+    });
+    this.floorMaterialCache.set(key, mat);
+    return mat;
+  }
+
+  private readonly sharedFloorGeo = new THREE.BoxGeometry(1.0, 0.08, 1.0);
+
+  private createFloorVisual(roof: BuildingRoof): THREE.Group {
+    const group = new THREE.Group();
+    const mat = this.getFloorMaterial(roof.style);
+    // Render one floor tile per cell so sloped footprints and buildings spanning
+    // recessed road strips (like the Grand Bank) never clip beneath terrain tiles.
+    for (let z = roof.z0; z <= roof.z1; z++) {
+      for (let x = roof.x0; x <= roof.x1; x++) {
+        const elev = this.tileElevations.get(`${x},${z}`) ?? 0;
+        const tileFloor = new THREE.Mesh(this.sharedFloorGeo, mat);
+        tileFloor.position.set(x, elev + 0.01, z);
+        tileFloor.receiveShadow = true;
+        group.add(tileFloor);
+      }
+    }
+    return group;
+  }
+
   private createRoofVisual(roof: BuildingRoof): THREE.Group {
     const group = new THREE.Group();
+    const stories = roof.stories ?? 1;
+    const baseW = roof.x1 - roof.x0 + 0.35;
+    const baseD = roof.z1 - roof.z0 + 0.35;
     const w = roof.x1 - roof.x0 + 1.3;
     const d = roof.z1 - roof.z0 + 1.3;
     const cx = (roof.x0 + roof.x1) / 2;
@@ -359,18 +491,125 @@ export class GameRenderer {
       flatShading: true
     });
 
-    // Layered low-poly pitched hip roof sitting cleanly on top of the 1.4m walls
+    const isStone = roof.style === "slate";
+    const upperHeight = stories >= 3 ? 2.8 : stories === 2 ? 1.42 : 0;
+    const roofBaseY = 1.46 + upperHeight;
+
+    if (upperHeight > 0) {
+      const upperWallMat = new THREE.MeshStandardMaterial({
+        color: isStone ? 0x87837c : 0xe8dec8,
+        flatShading: true
+      });
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: isStone ? 0x5c5851 : 0x5c3c22,
+        flatShading: true
+      });
+      const winMat = new THREE.MeshStandardMaterial({
+        color: 0xffd27a,
+        emissive: 0xd98a2b,
+        emissiveIntensity: 0.55
+      });
+
+      const upperBody = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW, upperHeight, baseD),
+        upperWallMat
+      );
+      upperBody.position.set(cx, 1.4 + upperHeight / 2, cz);
+      upperBody.castShadow = true;
+      upperBody.receiveShadow = true;
+      group.add(upperBody);
+
+      // Belt cornice separating ground floor from upper stories
+      const belt = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW + 0.18, 0.14, baseD + 0.18),
+        trimMat
+      );
+      belt.position.set(cx, 1.46, cz);
+      belt.castShadow = true;
+      group.add(belt);
+
+      // Glowing upper-story windows spaced cleanly around the facade
+      const addWindowsAlongX = (zPos: number, winY: number): void => {
+        const count = Math.max(1, Math.min(7, Math.floor(baseW / 3.4)));
+        for (let i = 0; i < count; i++) {
+          const t = count === 1 ? 0 : i / (count - 1) - 0.5;
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.68, 0.08), winMat);
+          win.position.set(cx + t * (baseW - 1.6), winY, zPos);
+          group.add(win);
+        }
+      };
+      const addWindowsAlongZ = (xPos: number, winY: number): void => {
+        const count = Math.max(1, Math.min(6, Math.floor(baseD / 3.4)));
+        for (let i = 0; i < count; i++) {
+          const t = count === 1 ? 0 : i / (count - 1) - 0.5;
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.46), winMat);
+          win.position.set(xPos, winY, cz + t * (baseD - 1.6));
+          group.add(win);
+        }
+      };
+
+      const winRows = stories >= 3 ? [2.15, 3.45] : [2.15];
+      for (const wy of winRows) {
+        addWindowsAlongX(cz + baseD / 2 + 0.02, wy);
+        addWindowsAlongX(cz - baseD / 2 - 0.02, wy);
+        addWindowsAlongZ(cx + baseW / 2 + 0.02, wy);
+        addWindowsAlongZ(cx - baseW / 2 - 0.02, wy);
+      }
+
+      // Monumental castle battlements and 4 corner turrets with conical slate spires
+      if (stories >= 3) {
+        const parapet = new THREE.Mesh(
+          new THREE.BoxGeometry(baseW + 0.24, 0.18, baseD + 0.24),
+          trimMat
+        );
+        parapet.position.set(cx, roofBaseY, cz);
+        parapet.castShadow = true;
+        group.add(parapet);
+
+        const merlonGeo = new THREE.BoxGeometry(0.68, 0.52, 0.34);
+        const countX = Math.floor(baseW / 1.45);
+        for (let i = 0; i <= countX; i++) {
+          const mx = roof.x0 + 0.4 + (i / Math.max(1, countX)) * (baseW - 0.8);
+          for (const mz of [cz - baseD / 2 - 0.02, cz + baseD / 2 + 0.02]) {
+            const m = new THREE.Mesh(merlonGeo, upperWallMat);
+            m.position.set(mx, roofBaseY + 0.32, mz);
+            m.castShadow = true;
+            group.add(m);
+          }
+        }
+
+        for (const tx of [roof.x0 - 0.1, roof.x1 + 0.1]) {
+          for (const tz of [roof.z0 - 0.1, roof.z1 + 0.1]) {
+            const turret = new THREE.Mesh(
+              new THREE.CylinderGeometry(1.15, 1.25, 4.9, 10),
+              upperWallMat
+            );
+            turret.position.set(tx, 2.45, tz);
+            turret.castShadow = true;
+            group.add(turret);
+
+            const spire = new THREE.Mesh(new THREE.ConeGeometry(1.55, 2.2, 10), mat);
+            spire.position.set(tx, 5.95, tz);
+            spire.castShadow = true;
+            group.add(spire);
+          }
+        }
+        return group;
+      }
+    }
+
+    // Layered low-poly pitched hip roof sitting cleanly atop the building walls
     const lower = new THREE.Mesh(new THREE.BoxGeometry(w, 0.42, d), mat);
-    lower.position.set(cx, 1.68, cz);
+    lower.position.set(cx, roofBaseY + 0.22, cz);
     lower.castShadow = true;
     lower.receiveShadow = true;
 
     const mid = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.46, d * 0.72), mat);
-    mid.position.set(cx, 2.08, cz);
+    mid.position.set(cx, roofBaseY + 0.62, cz);
     mid.castShadow = true;
 
     const top = new THREE.Mesh(new THREE.BoxGeometry(w * 0.36, 0.34, d * 0.36), ridgeMat);
-    top.position.set(cx, 2.44, cz);
+    top.position.set(cx, roofBaseY + 0.98, cz);
     top.castShadow = true;
 
     group.add(lower, mid, top);
@@ -797,6 +1036,17 @@ export class GameRenderer {
       | "banker"
       | "potter"
       | "guard"
+      | "sailor"
+      | "rune_merchant"
+      | "armorer"
+      | "shieldsmith"
+      | "axemaker"
+      | "fletcher"
+      | "swordsmith"
+      | "innkeeper"
+      | "king"
+      | "librarian"
+      | "citizen"
       | "goblin",
       { skin: number; shirt: number; pants: number; hat?: number }
     > = {
@@ -810,6 +1060,17 @@ export class GameRenderer {
       banker: { skin: 0xe5c1a0, shirt: 0x3d485c, pants: 0x292f3b, hat: 0xc9a042 },
       potter: { skin: 0xe0b592, shirt: 0xa87650, pants: 0x594230 },
       guard: { skin: 0xdcb18c, shirt: 0x7b8088, pants: 0x464a52, hat: 0x9ca2ac },
+      sailor: { skin: 0xdcb08a, shirt: 0x1d3f6b, pants: 0x232d3b, hat: 0x182538 },
+      rune_merchant: { skin: 0xe6c3a4, shirt: 0x47308a, pants: 0x261a4f, hat: 0x6f42c1 },
+      armorer: { skin: 0xd9a882, shirt: 0x5c646d, pants: 0x343a40, hat: 0xadb5bd },
+      shieldsmith: { skin: 0xe0b692, shirt: 0x3b5c7a, pants: 0x2b3642, hat: 0xc9a248 },
+      axemaker: { skin: 0xd8a680, shirt: 0x7a4228, pants: 0x3d2c20, hat: 0x523422 },
+      fletcher: { skin: 0xe3bb98, shirt: 0x2f6b43, pants: 0x3d3326, hat: 0x1f4f2f },
+      swordsmith: { skin: 0xdcae8a, shirt: 0x6e2c2c, pants: 0x2b2928, hat: 0x8b9198 },
+      innkeeper: { skin: 0xe5be9c, shirt: 0x8c5a32, pants: 0x4a3525, hat: 0xd9b88c },
+      king: { skin: 0xebcca8, shirt: 0x8f1d2c, pants: 0x2b2430, hat: 0xf2c94c },
+      librarian: { skin: 0xe6c3a1, shirt: 0x522a6e, pants: 0x2d2438, hat: 0xd4b252 },
+      citizen: { skin: 0xe0b996, shirt: 0x5a728a, pants: 0x47423c },
       goblin: { skin: 0x5f8f47, shirt: 0x6e4c2e, pants: 0x4f3822 }
     };
     const colors = palette[
@@ -824,6 +1085,16 @@ export class GameRenderer {
         | "banker"
         | "potter"
         | "guard"
+        | "sailor"
+        | "rune_merchant"
+        | "armorer"
+        | "shieldsmith"
+        | "axemaker"
+        | "fletcher"
+        | "swordsmith"
+        | "innkeeper"
+        | "king"
+        | "citizen"
         | "goblin"
     ];
     const skinMat = new THREE.MeshStandardMaterial({ color: colors.skin, flatShading: true });
@@ -1191,42 +1462,533 @@ export class GameRenderer {
     }
 
     if (obj.kind === "town_wall") {
-      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x87837c, flatShading: true });
-      const capMat = new THREE.MeshStandardMaterial({ color: 0x6b6760, flatShading: true });
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.35, 0.98), stoneMat);
-      wall.position.y = 0.675;
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      wall.userData = { objectId: obj.id, objectKind: obj.kind };
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.14, 1.04), capMat);
-      cap.position.y = 1.4;
-      cap.castShadow = true;
-      cap.userData = { objectId: obj.id, objectKind: obj.kind };
-      group.add(wall, cap);
-      this.objectMeshes.push(wall, cap);
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x8d8982, flatShading: true });
+      const plinthMat = new THREE.MeshStandardMaterial({ color: 0x6f6b64, flatShading: true });
+      const capMat = new THREE.MeshStandardMaterial({ color: 0x625e57, flatShading: true });
+      const hasN = fenceConnectSet?.has(`${obj.x},${obj.z - 1}`) ?? false;
+      const hasS = fenceConnectSet?.has(`${obj.x},${obj.z + 1}`) ?? false;
+      const hasW = fenceConnectSet?.has(`${obj.x - 1},${obj.z}`) ?? false;
+      const hasE = fenceConnectSet?.has(`${obj.x + 1},${obj.z}`) ?? false;
+      const hasAny = hasN || hasS || hasW || hasE;
+
+      const addBox = (
+        sx: number,
+        sy: number,
+        sz: number,
+        ox: number,
+        oy: number,
+        oz: number,
+        mat: THREE.MeshStandardMaterial
+      ): void => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+        mesh.position.set(ox, oy, oz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = { objectId: obj.id, objectKind: obj.kind };
+        group.add(mesh);
+        this.objectMeshes.push(mesh);
+      };
+
+      // Corner / end stone pilaster
+      addBox(0.28, 0.28, 0.28, 0, 0.14, 0, plinthMat);
+      addBox(0.26, 1.12, 0.26, 0, 0.84, 0, stoneMat);
+      addBox(0.32, 0.12, 0.32, 0, 1.44, 0, capMat);
+
+      const addSegment = (sx: number, sz: number, ox: number, oz: number): void => {
+        addBox(sx + 0.04, 0.28, sz + 0.04, ox, 0.14, oz, plinthMat);
+        addBox(sx, 1.12, sz, ox, 0.84, oz, stoneMat);
+        addBox(sx + 0.06, 0.12, sz + 0.06, ox, 1.44, oz, capMat);
+      };
+
+      if (hasN) addSegment(0.22, 0.52, 0, -0.26);
+      if (hasS) addSegment(0.22, 0.52, 0, 0.26);
+      if (hasW) addSegment(0.52, 0.22, -0.26, 0);
+      if (hasE) addSegment(0.52, 0.22, 0.26, 0);
+      if (!hasAny) {
+        addSegment(0.22, 0.72, 0, 0);
+      }
       return { group };
     }
 
     if (obj.kind === "timber_wall") {
-      const plasterMat = new THREE.MeshStandardMaterial({ color: 0xe6dcc7, flatShading: true });
+      const plasterMat = new THREE.MeshStandardMaterial({ color: 0xe8dec8, flatShading: true });
       const beamMat = new THREE.MeshStandardMaterial({ color: 0x5c3c22, flatShading: true });
       const baseMat = new THREE.MeshStandardMaterial({ color: 0x7c7872, flatShading: true });
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.34, 0.96), baseMat);
-      plinth.position.y = 0.17;
-      plinth.castShadow = true;
-      plinth.receiveShadow = true;
-      plinth.userData = { objectId: obj.id, objectKind: obj.kind };
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.96, 0.92), plasterMat);
-      wall.position.y = 0.82;
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      wall.userData = { objectId: obj.id, objectKind: obj.kind };
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.14, 1.0), beamMat);
-      beam.position.y = 1.34;
-      beam.castShadow = true;
-      beam.userData = { objectId: obj.id, objectKind: obj.kind };
-      group.add(plinth, wall, beam);
-      this.objectMeshes.push(plinth, wall, beam);
+      const hasN = fenceConnectSet?.has(`${obj.x},${obj.z - 1}`) ?? false;
+      const hasS = fenceConnectSet?.has(`${obj.x},${obj.z + 1}`) ?? false;
+      const hasW = fenceConnectSet?.has(`${obj.x - 1},${obj.z}`) ?? false;
+      const hasE = fenceConnectSet?.has(`${obj.x + 1},${obj.z}`) ?? false;
+      const hasAny = hasN || hasS || hasW || hasE;
+
+      const addBox = (
+        sx: number,
+        sy: number,
+        sz: number,
+        ox: number,
+        oy: number,
+        oz: number,
+        mat: THREE.MeshStandardMaterial
+      ): void => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+        mesh.position.set(ox, oy, oz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = { objectId: obj.id, objectKind: obj.kind };
+        group.add(mesh);
+        this.objectMeshes.push(mesh);
+      };
+
+      // Corner / end timber post
+      addBox(0.28, 0.3, 0.28, 0, 0.15, 0, baseMat);
+      addBox(0.24, 1.08, 0.24, 0, 0.84, 0, beamMat);
+      addBox(0.3, 0.12, 0.3, 0, 1.4, 0, beamMat);
+
+      const addSegment = (sx: number, sz: number, ox: number, oz: number): void => {
+        addBox(sx + 0.05, 0.3, sz + 0.05, ox, 0.15, oz, baseMat);
+        addBox(sx, 0.96, sz, ox, 0.78, oz, plasterMat);
+        addBox(sx + 0.06, 0.12, sz + 0.06, ox, 1.32, oz, beamMat);
+      };
+
+      if (hasN) addSegment(0.2, 0.52, 0, -0.26);
+      if (hasS) addSegment(0.2, 0.52, 0, 0.26);
+      if (hasW) addSegment(0.52, 0.2, -0.26, 0);
+      if (hasE) addSegment(0.52, 0.2, 0.26, 0);
+      if (!hasAny) {
+        addSegment(0.2, 0.72, 0, 0);
+      }
+      return { group };
+    }
+
+    if (obj.kind === "range") {
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x736f68, flatShading: true });
+      const ironMat = new THREE.MeshStandardMaterial({
+        color: 0x2c3035,
+        metalness: 0.65,
+        roughness: 0.45,
+        flatShading: true
+      });
+      const emberMat = new THREE.MeshStandardMaterial({
+        color: 0xff6e24,
+        emissive: 0xd94508,
+        emissiveIntensity: 0.95
+      });
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: 0xd6b252,
+        metalness: 0.75,
+        roughness: 0.3
+      });
+
+      const addPart = (mesh: THREE.Mesh): void => {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = { objectId: obj.id, objectKind: obj.kind };
+        group.add(mesh);
+        this.objectMeshes.push(mesh);
+      };
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.74, 0.68), stoneMat);
+      body.position.y = 0.37;
+      addPart(body);
+
+      const top = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, 0.72), ironMat);
+      top.position.y = 0.76;
+      addPart(top);
+
+      // Glowing stove burners
+      for (const bx of [-0.22, 0.22]) {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12), emberMat);
+        ring.position.set(bx, 0.81, 0.04);
+        addPart(ring);
+      }
+
+      // Cast-iron oven door + ember window + brass handle
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.42, 0.05), ironMat);
+      door.position.set(0, 0.34, 0.345);
+      addPart(door);
+
+      const glow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.03), emberMat);
+      glow.position.set(0, 0.36, 0.365);
+      addPart(glow);
+
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.05), brassMat);
+      handle.position.set(0, 0.5, 0.38);
+      addPart(handle);
+
+      // Rear brick chimney flue
+      const flue = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.9, 0.24), stoneMat);
+      flue.position.set(0, 1.15, -0.2);
+      addPart(flue);
+
+      return { group };
+    }
+
+    if (obj.kind === "carpet") {
+      const crimsonMat = new THREE.MeshStandardMaterial({
+        color: 0x8f1a22,
+        roughness: 0.92,
+        flatShading: true
+      });
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xd9b14a,
+        metalness: 0.45,
+        roughness: 0.45
+      });
+      const runner = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.03, 1.02), crimsonMat);
+      runner.position.y = 0.068;
+      runner.receiveShadow = true;
+      group.add(runner);
+      for (const sx of [-0.46, 0.46]) {
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.032, 1.02), goldMat);
+        trim.position.set(sx, 0.07, 0);
+        group.add(trim);
+      }
+      return { group };
+    }
+
+    if (obj.kind === "dining_table") {
+      const oakMat = new THREE.MeshStandardMaterial({ color: 0x6b4524, flatShading: true });
+      const clothMat = new THREE.MeshStandardMaterial({ color: 0xf2ead6, flatShading: true });
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xdab44f,
+        metalness: 0.72,
+        roughness: 0.3
+      });
+      // Slightly oversized tabletop joins seamlessly with adjacent dining_table tiles
+      // to form one continuous Great Hall banquet table.
+      const top = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.09, 1.02), oakMat);
+      top.position.y = 0.62;
+      top.castShadow = true;
+      top.receiveShadow = true;
+      top.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(top);
+
+      const runner = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.02, 1.02), clothMat);
+      runner.position.y = 0.675;
+      group.add(runner);
+
+      for (const lx of [-0.36, 0.36]) {
+        for (const lz of [-0.36, 0.36]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.58, 0.1), oakMat);
+          leg.position.set(lx, 0.29, lz);
+          leg.castShadow = true;
+          group.add(leg);
+        }
+      }
+
+      // Alternating brass goblets / trencher plates along the banquet table
+      if ((obj.x + obj.z) % 2 === 0) {
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.1, 0.025, 10), goldMat);
+        plate.position.set(0, 0.695, -0.15);
+        group.add(plate);
+      } else {
+        const goblet = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.03, 0.12, 8), goldMat);
+        goblet.position.set(0.14, 0.74, 0.12);
+        group.add(goblet);
+      }
+
+      this.objectMeshes.push(top);
+      return { group };
+    }
+
+    if (obj.kind === "chair") {
+      const oakMat = new THREE.MeshStandardMaterial({ color: 0x6b4524, flatShading: true });
+      const cushionMat = new THREE.MeshStandardMaterial({ color: 0x8f1a22, flatShading: true });
+      // Seat & crimson cushion
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.46), oakMat);
+      seat.position.y = 0.34;
+      seat.castShadow = true;
+      seat.receiveShadow = true;
+      group.add(seat);
+
+      const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.04, 0.38), cushionMat);
+      cushion.position.y = 0.38;
+      group.add(cushion);
+
+      for (const lx of [-0.18, 0.18]) {
+        for (const lz of [-0.18, 0.18]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.32, 0.06), oakMat);
+          leg.position.set(lx, 0.16, lz);
+          leg.castShadow = true;
+          group.add(leg);
+        }
+      }
+
+      // Face the backrest outward away from the table (Dining Hall lx=8/11 & Library lx=26/29)
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.48, 0.46), oakMat);
+      const localX = obj.x % 40;
+      const isWestSide = localX <= 9 || localX === 26;
+      back.position.set(isWestSide ? -0.2 : 0.2, 0.58, 0);
+      back.castShadow = true;
+      group.add(back);
+
+      this.objectMeshes.push(seat);
+      return { group };
+    }
+
+    if (obj.kind === "throne") {
+      const oakMat = new THREE.MeshStandardMaterial({ color: 0x4f3018, flatShading: true });
+      const velvetMat = new THREE.MeshStandardMaterial({
+        color: 0x8f1a22,
+        roughness: 0.85,
+        flatShading: true
+      });
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xe3be53,
+        metalness: 0.78,
+        roughness: 0.25,
+        flatShading: true
+      });
+
+      const dais = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.16, 1.06), oakMat);
+      dais.position.y = 0.08;
+      dais.castShadow = true;
+      dais.receiveShadow = true;
+      dais.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(dais);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.38, 0.72), oakMat);
+      base.position.set(0, 0.35, 0);
+      base.castShadow = true;
+      base.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(base);
+
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 0.58), velvetMat);
+      seat.position.set(0, 0.57, 0.04);
+      group.add(seat);
+
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.25, 0.16), oakMat);
+      back.position.set(0, 1.12, -0.28);
+      back.castShadow = true;
+      group.add(back);
+
+      const backVelvet = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.02, 0.06), velvetMat);
+      backVelvet.position.set(0, 1.1, -0.19);
+      group.add(backVelvet);
+
+      for (const sx of [-0.38, 0.38]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.26, 0.62), oakMat);
+        arm.position.set(sx, 0.68, 0);
+        arm.castShadow = true;
+        group.add(arm);
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.64), goldMat);
+        cap.position.set(sx, 0.82, 0);
+        group.add(cap);
+      }
+
+      // Golden crown finial atop the royal throne
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.28, 6), goldMat);
+      crown.position.set(0, 1.88, -0.28);
+      crown.castShadow = true;
+      group.add(crown);
+
+      this.objectMeshes.push(dais, base, back);
+      return { group };
+    }
+
+    if (obj.kind === "cupboard") {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4524, flatShading: true });
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x875832, flatShading: true });
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: 0xdab44f,
+        metalness: 0.75,
+        roughness: 0.3
+      });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.28, 0.54), woodMat);
+      body.position.y = 0.64;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      body.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(body);
+
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.09, 0.6), woodMat);
+      cornice.position.y = 1.3;
+      cornice.castShadow = true;
+      group.add(cornice);
+
+      for (const dx of [-0.2, 0.2]) {
+        const door = new THREE.Mesh(new THREE.BoxGeometry(0.36, 1.06, 0.04), doorMat);
+        door.position.set(dx, 0.64, 0.28);
+        group.add(door);
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), brassMat);
+        knob.position.set(dx > 0 ? 0.08 : -0.08, 0.64, 0.32);
+        group.add(knob);
+      }
+      this.objectMeshes.push(body);
+      return { group };
+    }
+
+    if (obj.kind === "shelf") {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x734b28, flatShading: true });
+      const clayMat = new THREE.MeshStandardMaterial({ color: 0xb8764a, flatShading: true });
+      const jarMat = new THREE.MeshStandardMaterial({ color: 0xc9b489, flatShading: true });
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.18, 0.08), woodMat);
+      back.position.set(0, 0.59, -0.2);
+      back.castShadow = true;
+      back.receiveShadow = true;
+      back.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(back);
+
+      for (const sx of [-0.4, 0.4]) {
+        const side = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.18, 0.42), woodMat);
+        side.position.set(sx, 0.59, 0);
+        side.castShadow = true;
+        group.add(side);
+      }
+      for (const sy of [0.22, 0.6, 0.98]) {
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.06, 0.42), woodMat);
+        plank.position.set(0, sy, 0);
+        plank.castShadow = true;
+        group.add(plank);
+        // Pots & jars resting on each shelf
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.2, 8), clayMat);
+        pot.position.set(-0.2, sy + 0.13, 0);
+        group.add(pot);
+        const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.22, 8), jarMat);
+        jar.position.set(0.18, sy + 0.14, 0.02);
+        group.add(jar);
+      }
+      this.objectMeshes.push(back);
+      return { group };
+    }
+
+    if (obj.kind === "bookshelf") {
+      const oakMat = new THREE.MeshStandardMaterial({ color: 0x5c3a1f, flatShading: true });
+      const bookMats = [
+        new THREE.MeshStandardMaterial({ color: 0x8f2424, flatShading: true }),
+        new THREE.MeshStandardMaterial({ color: 0x244675, flatShading: true }),
+        new THREE.MeshStandardMaterial({ color: 0x2c633b, flatShading: true }),
+        new THREE.MeshStandardMaterial({ color: 0x7a4a1f, flatShading: true }),
+        new THREE.MeshStandardMaterial({ color: 0x5b2c6f, flatShading: true }),
+        new THREE.MeshStandardMaterial({ color: 0xc29b38, flatShading: true })
+      ];
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.38, 0.1), oakMat);
+      back.position.set(0, 0.69, -0.2);
+      back.castShadow = true;
+      back.receiveShadow = true;
+      back.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(back);
+
+      for (const sx of [-0.43, 0.43]) {
+        const side = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.38, 0.44), oakMat);
+        side.position.set(sx, 0.69, 0);
+        side.castShadow = true;
+        group.add(side);
+      }
+      const top = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.08, 0.48), oakMat);
+      top.position.set(0, 1.38, 0);
+      top.castShadow = true;
+      group.add(top);
+
+      for (let row = 0; row < 3; row++) {
+        const sy = 0.22 + row * 0.38;
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.06, 0.42), oakMat);
+        plank.position.set(0, sy, 0);
+        group.add(plank);
+
+        for (let b = 0; b < 6; b++) {
+          const h = 0.2 + ((obj.x + row * 3 + b * 5) % 3) * 0.04;
+          const mat = bookMats[(obj.x + obj.z + row * 2 + b) % bookMats.length];
+          const book = new THREE.Mesh(new THREE.BoxGeometry(0.11, h, 0.26), mat);
+          book.position.set(-0.31 + b * 0.125, sy + 0.03 + h / 2, 0.02);
+          group.add(book);
+        }
+      }
+      this.objectMeshes.push(back);
+      return { group };
+    }
+
+    if (obj.kind === "armor_stand") {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3c22, flatShading: true });
+      const steelMat = new THREE.MeshStandardMaterial({
+        color: 0xaab4be,
+        metalness: 0.78,
+        roughness: 0.28,
+        flatShading: true
+      });
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: 0xd9b14a,
+        metalness: 0.65,
+        roughness: 0.32
+      });
+      const plumeMat = new THREE.MeshStandardMaterial({ color: 0x9e1f26, flatShading: true });
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.56), woodMat);
+      base.position.y = 0.07;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      base.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(base);
+
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.05, 0.1), woodMat);
+      post.position.y = 0.6;
+      group.add(post);
+
+      const chest = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.24), steelMat);
+      chest.position.y = 0.88;
+      chest.castShadow = true;
+      chest.userData = { objectId: obj.id, objectKind: obj.kind };
+      group.add(chest);
+
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 0.2), steelMat);
+      legs.position.y = 0.46;
+      legs.castShadow = true;
+      group.add(legs);
+
+      for (const sx of [-0.28, 0.28]) {
+        const pauldron = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), steelMat);
+        pauldron.position.set(sx, 1.04, 0);
+        group.add(pauldron);
+      }
+
+      const helm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.24), steelMat);
+      helm.position.y = 1.28;
+      helm.castShadow = true;
+      group.add(helm);
+
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.04), trimMat);
+      visor.position.set(0, 1.28, 0.12);
+      group.add(visor);
+
+      const plume = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.22), plumeMat);
+      plume.position.set(0, 1.46, -0.02);
+      group.add(plume);
+
+      this.objectMeshes.push(base, chest);
+      return { group };
+    }
+
+    if (obj.kind === "stairs_up" || obj.kind === "stairs_down") {
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x7d7971, flatShading: true });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x262420, flatShading: true });
+      const railMat = new THREE.MeshStandardMaterial({ color: 0x5c3c22, flatShading: true });
+      const goingUp = obj.kind === "stairs_up";
+
+      const addStairPart = (mesh: THREE.Mesh): void => {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = { objectId: obj.id, objectKind: obj.kind };
+        group.add(mesh);
+        this.objectMeshes.push(mesh);
+      };
+
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.92), goingUp ? stoneMat : darkMat);
+      frame.position.y = 0.06;
+      addStairPart(frame);
+
+      for (let i = 0; i < 4; i++) {
+        const h = goingUp ? 0.22 + i * 0.22 : 0.18;
+        const y = goingUp ? h / 2 : 0.09;
+        const step = new THREE.Mesh(new THREE.BoxGeometry(0.74, h, 0.2), stoneMat);
+        step.position.set(0, y, -0.32 + i * 0.22);
+        addStairPart(step);
+      }
+
+      for (const sx of [-0.42, 0.42]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), railMat);
+        post.position.set(sx, 0.46, 0.36);
+        addStairPart(post);
+      }
+
       return { group };
     }
 
@@ -1340,6 +2102,207 @@ export class GameRenderer {
 
       group.add(base, tower, cap, rotor);
       this.objectMeshes.push(base, tower, cap, hub, bladeV, bladeH);
+      return { group };
+    }
+
+    if (obj.kind === "rail_track") {
+      const tieMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, flatShading: true });
+      const railMat = new THREE.MeshStandardMaterial({
+        color: 0x7c858e,
+        metalness: 0.65,
+        roughness: 0.4,
+        flatShading: true
+      });
+      for (const tx of [-0.32, 0, 0.32]) {
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.72), tieMat);
+        tie.position.set(tx, 0.02, 0);
+        tie.receiveShadow = true;
+        group.add(tie);
+      }
+      for (const rz of [-0.22, 0.22]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.06, 0.06), railMat);
+        rail.position.set(0, 0.05, rz);
+        rail.receiveShadow = true;
+        group.add(rail);
+      }
+      return { group };
+    }
+
+    if (obj.kind === "mine_cart") {
+      const ironMat = new THREE.MeshStandardMaterial({
+        color: 0x4b5158,
+        metalness: 0.6,
+        roughness: 0.5,
+        flatShading: true
+      });
+      const oreMat = new THREE.MeshStandardMaterial({ color: 0x2c343d, flatShading: true });
+      const glintMat = new THREE.MeshStandardMaterial({
+        color: 0x4d7ec7,
+        emissive: 0x162b4d,
+        flatShading: true
+      });
+      const tub = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 0.54), ironMat);
+      tub.position.y = 0.38;
+      tub.castShadow = true;
+      tub.receiveShadow = true;
+      group.add(tub);
+
+      const ore = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), oreMat);
+      ore.scale.set(1.2, 0.65, 0.9);
+      ore.position.set(0, 0.6, 0);
+      group.add(ore);
+
+      const glint = new THREE.Mesh(new THREE.DodecahedronGeometry(0.1, 0), glintMat);
+      glint.position.set(0.14, 0.67, 0.06);
+      group.add(glint);
+
+      const wheelGeo = new THREE.CylinderGeometry(0.1, 0.1, 0.07, 10);
+      for (const wx of [-0.24, 0.24]) {
+        for (const wz of [-0.27, 0.27]) {
+          const wheel = new THREE.Mesh(wheelGeo, ironMat);
+          wheel.rotation.x = Math.PI / 2;
+          wheel.position.set(wx, 0.1, wz);
+          group.add(wheel);
+        }
+      }
+      return { group };
+    }
+
+    if (obj.kind === "hay_bale") {
+      const hayMat = new THREE.MeshStandardMaterial({ color: 0xd4a93f, flatShading: true });
+      const twineMat = new THREE.MeshStandardMaterial({ color: 0x6b4722, flatShading: true });
+      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.72, 10), hayMat);
+      bale.rotation.z = Math.PI / 2;
+      bale.position.y = 0.32;
+      bale.castShadow = true;
+      bale.receiveShadow = true;
+      group.add(bale);
+      for (const sx of [-0.2, 0.2]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.04, 10), twineMat);
+        band.rotation.z = Math.PI / 2;
+        band.position.set(sx, 0.32, 0);
+        group.add(band);
+      }
+      return { group };
+    }
+
+    if (obj.kind === "crate") {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x9c6e3b, flatShading: true });
+      const trimMat = new THREE.MeshStandardMaterial({ color: 0x6b4726, flatShading: true });
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.56, 0.62), woodMat);
+      box.position.y = 0.28;
+      box.castShadow = true;
+      box.receiveShadow = true;
+      group.add(box);
+      const topTrim = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.66), trimMat);
+      topTrim.position.y = 0.54;
+      group.add(topTrim);
+      const botTrim = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.66), trimMat);
+      botTrim.position.y = 0.04;
+      group.add(botTrim);
+      return { group };
+    }
+
+    if (obj.kind === "barrel") {
+      const oakMat = new THREE.MeshStandardMaterial({ color: 0x7a4e2b, flatShading: true });
+      const hoopMat = new THREE.MeshStandardMaterial({
+        color: 0x3a3f45,
+        metalness: 0.6,
+        roughness: 0.5,
+        flatShading: true
+      });
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.62, 10), oakMat);
+      body.position.y = 0.31;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      group.add(body);
+      for (const hy of [0.14, 0.48]) {
+        const hoop = new THREE.Mesh(new THREE.CylinderGeometry(0.255, 0.255, 0.05, 10), hoopMat);
+        hoop.position.y = hy;
+        group.add(hoop);
+      }
+      return { group };
+    }
+
+    if (obj.kind === "market_stall") {
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4a2a, flatShading: true });
+      const clothRed = new THREE.MeshStandardMaterial({ color: 0xb2322d, flatShading: true });
+      const clothCream = new THREE.MeshStandardMaterial({ color: 0xf2e4c4, flatShading: true });
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.48, 0.72), woodMat);
+      counter.position.y = 0.24;
+      counter.castShadow = true;
+      counter.receiveShadow = true;
+      group.add(counter);
+
+      for (const px of [-0.42, 0.42]) {
+        for (const pz of [-0.3, 0.3]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 0.06), woodMat);
+          post.position.set(px, 0.525, pz);
+          post.castShadow = true;
+          group.add(post);
+        }
+      }
+
+      for (let i = 0; i < 4; i++) {
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(0.26, 0.06, 0.88),
+          i % 2 === 0 ? clothRed : clothCream
+        );
+        stripe.position.set(-0.39 + i * 0.26, 1.08, 0);
+        stripe.rotation.x = 0.14;
+        stripe.castShadow = true;
+        group.add(stripe);
+      }
+      return { group };
+    }
+
+    if (obj.kind === "ship") {
+      const hullMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, flatShading: true });
+      const deckMat = new THREE.MeshStandardMaterial({ color: 0x8f6239, flatShading: true });
+      const mastMat = new THREE.MeshStandardMaterial({ color: 0x472d19, flatShading: true });
+      const sailMat = new THREE.MeshStandardMaterial({ color: 0xf4ecd6, flatShading: true });
+      const flagMat = new THREE.MeshStandardMaterial({ color: 0xb02a2a, flatShading: true });
+
+      const shipPivot = new THREE.Group();
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.72, 1.45), hullMat);
+      hull.position.y = 0.28;
+      hull.castShadow = true;
+      hull.receiveShadow = true;
+      hull.userData = { objectId: obj.id, objectKind: obj.kind };
+
+      const bow = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.3, 4), hullMat);
+      bow.rotation.z = -Math.PI / 2;
+      bow.rotation.x = Math.PI / 4;
+      bow.scale.set(0.55, 1, 0.85);
+      bow.position.set(2.15, 0.34, 0);
+      bow.castShadow = true;
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.12, 1.25), deckMat);
+      deck.position.y = 0.68;
+      deck.receiveShadow = true;
+
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 1.18), deckMat);
+      cabin.position.set(-1.05, 0.98, 0);
+      cabin.castShadow = true;
+
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.1, 6), mastMat);
+      mast.position.set(0.25, 2.15, 0);
+      mast.castShadow = true;
+
+      const yard = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 2.1), mastMat);
+      yard.position.set(0.32, 2.85, 0);
+
+      const sail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.6, 1.9), sailMat);
+      sail.position.set(0.42, 2.05, 0);
+      sail.castShadow = true;
+
+      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.24, 0.06), flagMat);
+      flag.position.set(-0.08, 3.6, 0);
+
+      shipPivot.add(hull, bow, deck, cabin, mast, yard, sail, flag);
+      group.add(shipPivot);
+      this.bobbingShips.push({ group: shipPivot, baseY: 0, phase: obj.id * 1.17 });
+      this.objectMeshes.push(hull, cabin);
       return { group };
     }
 
@@ -1600,10 +2563,20 @@ export class GameRenderer {
   private buildPlayerMesh(): void {
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xe8be98, flatShading: true });
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.52, 0.24), this.playerLegsMat);
-    legs.position.y = 0.26;
-    legs.castShadow = true;
-    this.playerGroup.add(legs);
+    // Articulated left & right leg pivots (shares playerLegsMat so platelegs color updates automatically).
+    const legGeo = new THREE.BoxGeometry(0.17, 0.52, 0.22);
+    this.playerLegLeft.position.set(-0.1, 0.52, 0);
+    const legL = new THREE.Mesh(legGeo, this.playerLegsMat);
+    legL.position.y = -0.26;
+    legL.castShadow = true;
+    this.playerLegLeft.add(legL);
+
+    this.playerLegRight.position.set(0.1, 0.52, 0);
+    const legR = new THREE.Mesh(legGeo, this.playerLegsMat);
+    legR.position.y = -0.26;
+    legR.castShadow = true;
+    this.playerLegRight.add(legR);
+    this.playerGroup.add(this.playerLegLeft, this.playerLegRight);
 
     // Platelegs belt & knee trim (visible when legs armor is equipped).
     const belt = new THREE.Mesh(
@@ -1758,6 +2731,16 @@ export class GameRenderer {
     this.playerArmRight.add(arm);
     this.weaponMount.position.set(0, -0.34, 0.1);
     this.playerArmRight.add(this.weaponMount);
+
+    // Phase D pooled swing arc trail & magic cast ring (zero per-frame allocations).
+    this.swingArcMesh.rotation.set(0, Math.PI / 2, 0);
+    this.swingArcMesh.position.set(0.18, 0.85, 0.45);
+    this.swingArcMesh.visible = false;
+    this.playerGroup.add(this.swingArcMesh);
+
+    this.castRingMesh.position.set(0.16, 1.05, 0.62);
+    this.castRingMesh.visible = false;
+    this.playerGroup.add(this.castRingMesh);
 
     this.playerGroup.add(this.playerArmRight);
     this.playerPrayerAura.rotation.x = -Math.PI / 2;
@@ -2556,7 +3539,122 @@ export class GameRenderer {
     this.syncGroundItems(snapshot);
     this.syncPlayerArmor(snapshot);
     this.syncSpellCasts(snapshot);
+    this.syncHitSplats(snapshot);
     this.syncRemotePlayers(snapshot.otherPlayers ?? []);
+  }
+
+  private syncHitSplats(snapshot: GameSnapshot): void {
+    const p = snapshot.player;
+    if (!this.hitSplatInitialized) {
+      this.hitSplatInitialized = true;
+      this.lastSeenPlayerHitTick = p.lastHitTick;
+      for (const npc of snapshot.npcs) {
+        this.lastSeenNpcHitTicks.set(npc.id, npc.lastHitTick);
+      }
+      return;
+    }
+
+    if (p.lastHitTick > this.lastSeenPlayerHitTick) {
+      this.lastSeenPlayerHitTick = p.lastHitTick;
+      const pElev = this.tileElevations.get(`${p.x},${p.z}`) ?? 0;
+      this.spawnHitSplat(p.x, pElev + 1.55, p.z, p.lastHitDamage, p.lastHitStyle ?? "melee");
+    }
+
+    for (const npc of snapshot.npcs) {
+      const prev = this.lastSeenNpcHitTicks.get(npc.id);
+      if (prev === undefined) {
+        // Spawn only if the hit happened on the current tick (e.g. chunk just streamed).
+        this.lastSeenNpcHitTicks.set(npc.id, npc.lastHitTick);
+        if (npc.lastHitTick === snapshot.tick) {
+          const nElev = this.tileElevations.get(`${npc.x},${npc.z}`) ?? 0;
+          this.spawnHitSplat(npc.x, nElev + 1.4, npc.z, npc.lastHitDamage, npc.lastHitStyle ?? "melee");
+        }
+        continue;
+      }
+      if (npc.lastHitTick > prev) {
+        this.lastSeenNpcHitTicks.set(npc.id, npc.lastHitTick);
+        const nElev = this.tileElevations.get(`${npc.x},${npc.z}`) ?? 0;
+        this.spawnHitSplat(npc.x, nElev + 1.4, npc.z, npc.lastHitDamage, npc.lastHitStyle ?? "melee");
+      }
+    }
+  }
+
+  private spawnHitSplat(
+    x: number,
+    y: number,
+    z: number,
+    damage: number,
+    style: "melee" | "ranged" | "magic" = "melee"
+  ): void {
+    const isHit = damage > 0;
+    const canvas = document.createElement("canvas");
+    canvas.width = 96;
+    canvas.height = 96;
+    const ctx = canvas.getContext("2d")!;
+
+    // Classic OSRS-style jagged rounded splat badge.
+    const cx = 48;
+    const cy = 48;
+    const spikes = 10;
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const angle = (i * Math.PI) / spikes;
+      const radius = i % 2 === 0 ? 40 : 31;
+      const px = cx + Math.cos(angle) * radius;
+      const py = cy + Math.sin(angle) * radius;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    if (!isHit) {
+      ctx.fillStyle = "#5c6773";
+      ctx.strokeStyle = "#232a31";
+    } else if (style === "ranged") {
+      ctx.fillStyle = "#1e7e34";
+      ctx.strokeStyle = "#0a2e12";
+    } else if (style === "magic") {
+      ctx.fillStyle = "#1958b8";
+      ctx.strokeStyle = "#0a2045";
+    } else {
+      ctx.fillStyle = "#8b1111";
+      ctx.strokeStyle = "#260404";
+    }
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    ctx.font = "bold 40px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(String(damage), cx, cy + 2);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false
+    });
+    const sprite = new THREE.Sprite(material);
+    const jitterX = (Math.random() - 0.5) * 0.34;
+    const jitterZ = (Math.random() - 0.5) * 0.34;
+    const baseX = x + jitterX;
+    const baseZ = z + jitterZ;
+    sprite.position.set(baseX, y, baseZ);
+    sprite.scale.set(0.46, 0.46, 1);
+    sprite.renderOrder = 999;
+
+    this.hitSplatGroup.add(sprite);
+    this.hitSplats.push({
+      sprite,
+      material,
+      texture,
+      baseX,
+      baseY: y,
+      baseZ,
+      startTimeMs: performance.now()
+    });
   }
 
   private syncRemotePlayers(others: readonly RemotePlayerSnapshot[]): void {
@@ -2565,6 +3663,7 @@ export class GameRenderer {
       if (!aliveIds.has(id)) {
         this.remotePlayerGroup.remove(mesh);
         this.remotePlayerVisuals.delete(id);
+        this.remotePlayerRigs.delete(id);
       }
     }
 
@@ -2573,13 +3672,16 @@ export class GameRenderer {
       if (group && group.userData.name !== other.name) {
         this.remotePlayerGroup.remove(group);
         this.remotePlayerVisuals.delete(other.id);
+        this.remotePlayerRigs.delete(other.id);
         group = undefined;
       }
       if (!group) {
-        group = this.createRemotePlayerVisual(other.name);
+        const built = this.createRemotePlayerVisual(other.name);
+        group = built.group;
         group.userData.name = other.name;
         this.remotePlayerGroup.add(group);
         this.remotePlayerVisuals.set(other.id, group);
+        this.remotePlayerRigs.set(other.id, built.rig);
       }
       const elev = this.tileElevations.get(`${other.x},${other.z}`) ?? 0;
       group.position.set(other.x, elev, other.z);
@@ -2587,18 +3689,49 @@ export class GameRenderer {
     }
   }
 
-  private createRemotePlayerVisual(name: string): THREE.Group {
+  private createRemotePlayerVisual(name: string): {
+    group: THREE.Group;
+    rig: { armL: THREE.Group; armR: THREE.Group; legL: THREE.Group; legR: THREE.Group };
+  } {
     const group = new THREE.Group();
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xe8c4a4, flatShading: true });
     const shirtMat = new THREE.MeshStandardMaterial({ color: 0x2aa8b8, flatShading: true });
     const pantsMat = new THREE.MeshStandardMaterial({ color: 0x3b4856, flatShading: true });
 
-    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.5, 0.22), pantsMat);
-    legs.position.y = 0.25;
-    legs.castShadow = true;
+    const legGeo = new THREE.BoxGeometry(0.16, 0.5, 0.2);
+    const legL = new THREE.Group();
+    legL.position.set(-0.095, 0.5, 0);
+    const legLMesh = new THREE.Mesh(legGeo, pantsMat);
+    legLMesh.position.y = -0.25;
+    legLMesh.castShadow = true;
+    legL.add(legLMesh);
+
+    const legR = new THREE.Group();
+    legR.position.set(0.095, 0.5, 0);
+    const legRMesh = new THREE.Mesh(legGeo, pantsMat);
+    legRMesh.position.y = -0.25;
+    legRMesh.castShadow = true;
+    legR.add(legRMesh);
+
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.26), shirtMat);
     torso.position.y = 0.78;
     torso.castShadow = true;
+
+    const armGeo = new THREE.BoxGeometry(0.13, 0.44, 0.13);
+    const armL = new THREE.Group();
+    armL.position.set(-0.28, 0.96, 0);
+    const armLMesh = new THREE.Mesh(armGeo, shirtMat);
+    armLMesh.position.y = -0.18;
+    armLMesh.castShadow = true;
+    armL.add(armLMesh);
+
+    const armR = new THREE.Group();
+    armR.position.set(0.28, 0.96, 0);
+    const armRMesh = new THREE.Mesh(armGeo, shirtMat);
+    armRMesh.position.y = -0.18;
+    armRMesh.castShadow = true;
+    armR.add(armRMesh);
+
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.34), skinMat);
     head.position.y = 1.24;
     head.castShadow = true;
@@ -2619,8 +3752,8 @@ export class GameRenderer {
     sprite.position.set(0, 1.85, 0);
     sprite.scale.set(1.8, 0.34, 1);
 
-    group.add(legs, torso, head, sprite);
-    return group;
+    group.add(legL, legR, torso, armL, armR, head, sprite);
+    return { group, rig: { armL, armR, legL, legR } };
   }
 
   public start(): void {
@@ -2663,10 +3796,12 @@ export class GameRenderer {
       const pz = p.prevZ + (p.z - p.prevZ) * alpha;
       const elev = this.tileElevations.get(`${p.x},${p.z}`) ?? 0;
 
-      const walkBob =
-        p.action === "walking"
-          ? Math.abs(Math.sin(now * 0.015)) * 0.08
-          : Math.sin(now * 0.0028) * 0.016;
+      const isPlayerMoving =
+        p.action === "walking" ||
+        (alpha < 0.98 && (p.prevX !== p.x || p.prevZ !== p.z));
+      const walkBob = isPlayerMoving
+        ? Math.abs(Math.sin(now * 0.015)) * 0.08
+        : Math.sin(now * 0.0028) * 0.016;
       this.playerGroup.position.set(px, elev + walkBob, pz);
       this.playerGroup.rotation.y = p.facingAngle;
 
@@ -2675,7 +3810,18 @@ export class GameRenderer {
         rotor.rotation.z = -now * 0.00075;
       }
 
-      // Smoothly interpolate remote multiplayer players between ticks
+      // Gently rock moored Royal Port ships on the Northern Sea
+      for (const ship of this.bobbingShips) {
+        ship.group.position.y = ship.baseY + Math.sin(now * 0.0014 + ship.phase) * 0.08;
+        ship.group.rotation.z = Math.sin(now * 0.0011 + ship.phase * 1.3) * 0.03;
+        ship.group.rotation.x = Math.cos(now * 0.0009 + ship.phase * 0.7) * 0.02;
+      }
+
+      // Smoothly interpolate remote multiplayer players & articulated walk/idle poses
+      const dt = Math.min(0.1, Math.max(0.001, (now - this.lastFrameTimeMs) / 1000));
+      this.lastFrameTimeMs = now;
+      const damp = 1 - Math.exp(-14 * dt);
+
       if (this.latestSnapshot.otherPlayers) {
         for (const other of this.latestSnapshot.otherPlayers) {
           const remoteGroup = this.remotePlayerVisuals.get(other.id);
@@ -2683,11 +3829,24 @@ export class GameRenderer {
           const rx = other.prevX + (other.x - other.prevX) * alpha;
           const rz = other.prevZ + (other.z - other.prevZ) * alpha;
           const rElev = this.tileElevations.get(`${other.x},${other.z}`) ?? 0;
-          const rBob =
-            other.action === "walking"
-              ? Math.abs(Math.sin(now * 0.015)) * 0.08
-              : Math.sin(now * 0.0028) * 0.015;
+          const rMoving =
+            other.action === "walking" ||
+            (alpha < 0.98 && (other.prevX !== other.x || other.prevZ !== other.z));
+          const rBob = rMoving
+            ? Math.abs(Math.sin(now * 0.015)) * 0.06
+            : Math.sin(now * 0.0028) * 0.015;
           remoteGroup.position.set(rx, rElev + rBob, rz);
+          const rig = this.remotePlayerRigs.get(other.id);
+          if (rig) {
+            const targetLeg = rMoving ? Math.sin(now * 0.015) * 0.56 : 0;
+            const targetArm = rMoving ? Math.sin(now * 0.015) * 0.44 : Math.sin(now * 0.0022) * 0.04;
+            rig.legL.rotation.x += (targetLeg - rig.legL.rotation.x) * damp;
+            rig.legR.rotation.x += (-targetLeg - rig.legR.rotation.x) * damp;
+            rig.armL.rotation.x += (-targetArm - rig.armL.rotation.x) * damp;
+            rig.armR.rotation.x += (targetArm - rig.armR.rotation.x) * damp;
+            const targetLean = rMoving ? 0.07 : 0;
+            remoteGroup.rotation.x += (targetLean - remoteGroup.rotation.x) * damp;
+          }
         }
       }
 
@@ -2710,25 +3869,67 @@ export class GameRenderer {
         this.playerPrayerAura.visible = false;
       }
 
-      // Reset default arm/body poses before applying action-specific animation.
+      // Reset default arm/body poses & Phase D FX before applying action-specific animation.
       this.playerArmRight.rotation.set(0, 0, 0);
       this.playerArmLeft.rotation.set(0, 0, 0);
       this.playerGroup.rotation.x = 0;
+      this.swingArcMesh.visible = false;
+      this.castRingMesh.visible = false;
 
-      if (p.action === "walking") {
-        const swing = Math.sin(now * 0.015) * 0.42;
-        this.playerArmRight.rotation.x = swing;
-        this.playerArmLeft.rotation.x = -swing;
-      } else if (p.action === "chopping" || p.action === "mining" || p.action === "fighting") {
+      if (isPlayerMoving) {
+        const stride = Math.sin(now * 0.015);
+        const targetLeg = stride * 0.58;
+        const targetArm = stride * 0.46;
+        this.playerLegLeft.rotation.x += (targetLeg - this.playerLegLeft.rotation.x) * damp;
+        this.playerLegRight.rotation.x += (-targetLeg - this.playerLegRight.rotation.x) * damp;
+        this.playerArmRight.rotation.x = targetArm;
+        this.playerArmLeft.rotation.x = -targetArm;
+        this.playerGroup.rotation.x = 0.07;
+      } else {
+        // Smoothly damp legs back to neutral stance when idle or performing actions.
+        this.playerLegLeft.rotation.x += (0 - this.playerLegLeft.rotation.x) * damp;
+        this.playerLegRight.rotation.x += (0 - this.playerLegRight.rotation.x) * damp;
+        if (p.action === "idle") {
+          const idleSway = Math.sin(now * 0.0022) * 0.04;
+          this.playerArmRight.rotation.x = idleSway;
+          this.playerArmLeft.rotation.x = -idleSway;
+        }
+      }
+
+      if (p.action === "chopping" || p.action === "mining" || p.action === "fighting") {
         const weaponCat = p.equipment.weapon
           ? ITEM_DEFS[p.equipment.weapon.itemId].category
           : null;
-        const isBow = p.action === "fighting" && weaponCat === "bow";
+        const isMagic = p.action === "fighting" && p.magicUnlocked && p.selectedSpell !== null;
+        const isBow = p.action === "fighting" && !isMagic && weaponCat === "bow";
         const cycleTicks = p.action === "fighting" && weaponCat === "battle_axe" ? 5 : 4;
         const cycleMs = cycleTicks * TICK_MS;
         const t = (now % cycleMs) / cycleMs;
 
-        if (isBow) {
+        // Grounded staggered stance while swinging or firing.
+        this.playerLegLeft.rotation.x += (-0.18 - this.playerLegLeft.rotation.x) * damp;
+        this.playerLegRight.rotation.x += (0.18 - this.playerLegRight.rotation.x) * damp;
+
+        if (isMagic) {
+          // Arcane cast pose: both arms raised forward with a pulse release.
+          const pulse = Math.sin(t * Math.PI * 2);
+          const raise = t < 0.35 ? t / 0.35 : t < 0.65 ? 1 : (1 - t) / 0.35;
+          const ease = raise * raise * (3 - 2 * raise);
+          this.playerArmRight.rotation.x = -1.55 * ease + pulse * 0.08;
+          this.playerArmRight.rotation.z = -0.12 * ease;
+          this.playerArmLeft.rotation.x = -1.3 * ease - pulse * 0.06;
+          this.playerArmLeft.rotation.z = 0.24 * ease;
+          this.playerGroup.rotation.x = 0.08 * ease;
+
+          // Pulsing arcane cast ring near the raised hand/wand tip.
+          const spellDef = p.selectedSpell ? SPELL_BY_ID[p.selectedSpell] : undefined;
+          this.castRingMesh.visible = ease > 0.15;
+          this.castRingMat.color.set(spellDef?.color ?? "#6ec6ff");
+          this.castRingMat.opacity = Math.min(0.85, ease * 0.78);
+          const ringScale = 0.85 + Math.abs(pulse) * 0.35;
+          this.castRingMesh.scale.set(ringScale, ringScale, 1);
+          this.castRingMesh.rotation.z = now * 0.008;
+        } else if (isBow) {
           // Right arm holds the bow steady aimed forward (+Z); left arm draws string back and releases.
           if (t < 0.25) {
             const k = t / 0.25;
@@ -2771,6 +3972,20 @@ export class GameRenderer {
             this.playerArmRight.rotation.z = -0.22 + 0.38 * ease;
             this.playerGroup.rotation.x = -0.07 + 0.18 * ease;
             this.playerArmLeft.rotation.x = 0.22 - 0.44 * ease;
+
+            // Flash weapon/tool swing arc across the strike frame.
+            const weaponColor =
+              p.action === "mining"
+                ? 0xffe4a1
+                : p.action === "chopping"
+                  ? 0xd6c79c
+                  : p.equipment.weapon
+                    ? ITEM_DEFS[p.equipment.weapon.itemId].color
+                    : 0xf4f7fb;
+            this.swingArcMesh.visible = true;
+            this.swingArcMat.color.set(weaponColor);
+            this.swingArcMat.opacity = Math.sin(k * Math.PI) * 0.65;
+            this.swingArcMesh.rotation.x = -0.5 + k * 1.15;
           } else if (t < 0.48) {
             const k = (t - 0.34) / 0.14;
             this.playerArmRight.rotation.x = 0.45 - 0.22 * k;
@@ -2791,8 +4006,35 @@ export class GameRenderer {
           }
         }
       } else if (p.action === "fishing") {
-        this.playerArmRight.rotation.x = -0.68 - Math.sin(now * 0.004) * 0.09;
-        this.playerArmLeft.rotation.x = -0.45 + Math.sin(now * 0.008) * 0.14;
+        // Forward cast lean with gentle rhythmic rod bobbing.
+        this.playerArmRight.rotation.x = -0.78 - Math.sin(now * 0.004) * 0.1;
+        this.playerArmLeft.rotation.x = -0.5 + Math.sin(now * 0.008) * 0.12;
+        this.playerGroup.rotation.x = 0.08;
+      } else if (
+        p.activeStation === "cooking" ||
+        p.activeStation === "anvil" ||
+        p.activeStation === "furnace"
+      ) {
+        // Rhythmic crafting/cooking work motion while a station panel is open.
+        const work = Math.sin(now * 0.007);
+        this.playerArmRight.rotation.x = -0.85 + work * 0.28;
+        this.playerArmLeft.rotation.x = -0.45 - work * 0.1;
+        this.playerGroup.rotation.x = 0.06;
+      }
+
+      // Player hit recoil knockback when taking damage.
+      if (this.playerHitSeenTick === -1) {
+        this.playerHitSeenTick = p.lastHitTick;
+      } else if (p.lastHitTick !== this.playerHitSeenTick) {
+        this.playerHitSeenTick = p.lastHitTick;
+        if (p.lastHitDamage > 0) {
+          this.playerHitStartMs = now;
+        }
+      }
+      const pHitAge = now - this.playerHitStartMs;
+      if (pHitAge >= 0 && pHitAge < 160) {
+        const recoil = Math.sin((pHitAge / 160) * Math.PI);
+        this.playerGroup.rotation.x -= 0.24 * recoil;
       }
 
       const targetX = px;
@@ -2839,19 +4081,92 @@ export class GameRenderer {
         visual.mesh.scale.setScalar(t < 0.98 ? pulse : 0.01);
       }
 
-      // Smoothly interpolate wandering NPCs between simulation ticks.
+      // Animate floating combat hit-splats (rise, pop, fade out, dispose).
+      const splatDurationMs = 950;
+      for (let i = this.hitSplats.length - 1; i >= 0; i--) {
+        const splat = this.hitSplats[i];
+        const age = now - splat.startTimeMs;
+        if (age >= splatDurationMs) {
+          this.hitSplatGroup.remove(splat.sprite);
+          splat.material.dispose();
+          splat.texture.dispose();
+          this.hitSplats.splice(i, 1);
+          continue;
+        }
+        const t = Math.max(0, age / splatDurationMs);
+        splat.sprite.position.set(splat.baseX, splat.baseY + t * 0.78, splat.baseZ);
+        const popScale = t < 0.14 ? 0.62 + (t / 0.14) * 0.46 : t < 0.28 ? 1.08 - ((t - 0.14) / 0.14) * 0.12 : 0.96;
+        splat.sprite.scale.set(0.5 * popScale, 0.5 * popScale, 1);
+        splat.material.opacity = t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
+      }
+
+      // Smoothly interpolate wandering NPCs, hit recoil, death collapse, and idle breathing.
       for (const npc of this.latestSnapshot.npcs) {
         const visual = this.npcVisuals.get(npc.id);
         if (!visual) continue;
-        visual.visible = !npc.dead;
-        if (npc.dead) continue;
+
+        if (npc.dead) {
+          let diedAt = this.npcDeathStartMs.get(npc.id);
+          if (diedAt === undefined) {
+            diedAt = now;
+            this.npcDeathStartMs.set(npc.id, diedAt);
+          }
+          const collapseAge = now - diedAt;
+          if (collapseAge < 420) {
+            const k = Math.min(1, collapseAge / 360);
+            const ease = k * k;
+            const nElev = this.tileElevations.get(`${npc.x},${npc.z}`) ?? 0;
+            visual.visible = true;
+            visual.position.set(npc.x, nElev - 0.14 * ease, npc.z);
+            visual.rotation.z = ease * (Math.PI / 2);
+            visual.scale.setScalar(1 - 0.18 * ease);
+          } else {
+            visual.visible = false;
+          }
+          continue;
+        }
+
+        // Clear death state on respawn.
+        if (this.npcDeathStartMs.has(npc.id)) {
+          this.npcDeathStartMs.delete(npc.id);
+          visual.rotation.z = 0;
+          visual.rotation.x = 0;
+          visual.scale.set(1, 1, 1);
+        }
+
+        visual.visible = true;
         const nx = npc.prevX + (npc.x - npc.prevX) * alpha;
         const nz = npc.prevZ + (npc.z - npc.prevZ) * alpha;
         const nElev = this.tileElevations.get(`${npc.x},${npc.z}`) ?? 0;
         const moving = npc.prevX !== npc.x || npc.prevZ !== npc.z;
-        const nBob = moving ? Math.abs(Math.sin(now * 0.015 + npc.id)) * 0.06 : 0;
+        const nBob = moving ? Math.abs(Math.sin(now * 0.015 + npc.id)) * 0.065 : 0;
         visual.position.set(nx, nElev + nBob, nz);
         visual.rotation.y = npc.facingAngle;
+
+        // Track hit recoil when the NPC takes damage.
+        let hitState = this.npcHitAnim.get(npc.id);
+        if (!hitState) {
+          hitState = { tick: npc.lastHitTick, startMs: -1000 };
+          this.npcHitAnim.set(npc.id, hitState);
+        } else if (npc.lastHitTick !== hitState.tick) {
+          hitState.tick = npc.lastHitTick;
+          if (npc.lastHitDamage > 0) {
+            hitState.startMs = now;
+          }
+        }
+        const hitAge = now - hitState.startMs;
+        const recoil = hitAge >= 0 && hitAge < 160 ? Math.sin((hitAge / 160) * Math.PI) : 0;
+
+        if (moving) {
+          visual.rotation.z = Math.sin(now * 0.015 + npc.id) * 0.055;
+          visual.rotation.x = 0.05 - 0.24 * recoil;
+          visual.scale.set(1 + 0.06 * recoil, 1 - 0.06 * recoil, 1 + 0.06 * recoil);
+        } else {
+          visual.rotation.z = 0;
+          visual.rotation.x = -0.24 * recoil;
+          const breath = Math.sin(now * 0.0028 + npc.id * 1.7) * 0.018;
+          visual.scale.set(1 + 0.06 * recoil, 1 + breath - 0.06 * recoil, 1 + 0.06 * recoil);
+        }
 
         const hpBar = this.npcHpBars.get(npc.id);
         if (hpBar) {

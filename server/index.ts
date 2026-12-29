@@ -1,28 +1,69 @@
 import crypto from "node:crypto";
 import http from "node:http";
+import path from "node:path";
 import type { Duplex } from "node:stream";
 
 import { TICK_MS } from "../src/shared/data.ts";
 import type { ClientCommand, GameEvent } from "../src/shared/protocol.ts";
-import type { RemotePlayerSnapshot } from "../src/shared/types.ts";
 import { GameSimulation } from "../src/sim/simulation.ts";
+import { AuthStore, sanitizeUsername } from "./auth.ts";
+import { PlayerStore } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 8080);
 const WORLD_SEED = Number(process.env.WORLD_SEED ?? 2032);
+const SAVE_FILE = process.env.SAVE_FILE ?? path.join("data", "players.json");
+const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE ?? path.join("data", "accounts.json");
+const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN ?? "*";
+const AUTO_SAVE_INTERVAL_TICKS = 20;
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 interface ClientSession {
   readonly id: string;
   name: string;
+  authenticated: boolean;
+  isGuest: boolean;
+  accountId: string | undefined;
+  saveKey: string | undefined;
+  token: string | undefined;
   readonly socket: Duplex;
-  readonly sim: GameSimulation;
   readonly pendingEvents: GameEvent[];
   lastSentChunkKey: string | undefined;
   buffer: Buffer;
 }
 
+/** Single shared authoritative world for all connected multiplayer clients. */
+const sharedSim = new GameSimulation(WORLD_SEED, true);
+const playerStore = new PlayerStore(SAVE_FILE);
+playerStore.load();
+const authStore = new AuthStore(ACCOUNTS_FILE);
+authStore.load();
+
 const sessions = new Map<string, ClientSession>();
+const onlineAccountIds = new Map<string, string>();
 let nextPlayerNum = 1;
+let nextGuestNum = 1;
+let serverTickCounter = 0;
+
+function saveSessionState(session: ClientSession, flushNow = false): void {
+  if (!session.authenticated || session.isGuest || !session.saveKey) {
+    return;
+  }
+  const save = sharedSim.exportSaveFor(session.id);
+  if (!save) {
+    return;
+  }
+  playerStore.set(session.saveKey, save);
+  if (flushNow) {
+    playerStore.flush();
+  }
+}
+
+function saveAllOnlinePlayers(): void {
+  for (const session of sessions.values()) {
+    saveSessionState(session, false);
+  }
+  playerStore.flush();
+}
 
 /**
  * Encode a UTF-8 text string as an unmasked RFC 6455 WebSocket frame.
@@ -134,27 +175,113 @@ function handleClientMessage(session: ClientSession, raw: string): void {
     return;
   }
 
-  if (msg.type === "join") {
-    const cleanName = String(msg.name ?? "")
-      .trim()
-      .replace(/[^a-zA-Z0-9 _-]/g, "")
-      .slice(0, 18);
-    if (cleanName.length > 0) {
-      session.name = cleanName;
+  if (msg.type === "auth") {
+    if (session.authenticated) return;
+    const token = String(msg.token ?? "").trim();
+    const account = authStore.verifyToken(token);
+    if (!account) {
+      sendJson(session, {
+        type: "auth_error",
+        message: "Invalid or expired session. Please log in again."
+      });
+      session.socket.end();
+      return;
     }
-    broadcastEvent(`${session.name} joined the world.`);
+    if (onlineAccountIds.has(account.id)) {
+      sendJson(session, {
+        type: "auth_error",
+        message: "That account is already logged in."
+      });
+      session.socket.end();
+      return;
+    }
+
+    session.authenticated = true;
+    session.isGuest = false;
+    session.accountId = account.id;
+    session.saveKey = account.id;
+    session.token = token;
+    session.name = account.username;
+    onlineAccountIds.set(account.id, session.id);
+
+    // Check by immutable account.id first; fall back to legacy username save for seamless migration.
+    const existing = playerStore.get(account.id) ?? playerStore.get(account.username);
+    const initData = sharedSim.addPlayer(session.id, session.name, existing?.save);
+    session.lastSentChunkKey = initData.snapshot.chunkKey;
+
+    if (!existing) {
+      saveSessionState(session, true);
+    }
+
+    sendJson(session, {
+      type: "init",
+      playerId: session.id,
+      isGuest: false,
+      world: initData.world,
+      payload: {
+        snapshot: initData.snapshot,
+        events: [
+          {
+            tick: initData.snapshot.tick,
+            category: "info",
+            message: existing
+              ? `Welcome back, ${session.name}! Your progress has been restored.`
+              : `Welcome to the shared world, ${session.name}!`
+          }
+        ]
+      }
+    });
+    broadcastEvent(`${session.name} joined the shared world.`);
+    return;
+  }
+
+  if (msg.type === "guest" || msg.type === "join") {
+    if (session.authenticated) return;
+    const requested = sanitizeUsername(String(msg.name ?? ""));
+    const guestName =
+      requested.length >= 2 && !requested.toLowerCase().startsWith("guest ")
+        ? `Guest ${requested}`.slice(0, 18)
+        : `Guest ${nextGuestNum++}`;
+
+    session.authenticated = true;
+    session.isGuest = true;
+    session.name = guestName;
+
+    const initData = sharedSim.addPlayer(session.id, guestName);
+    session.lastSentChunkKey = initData.snapshot.chunkKey;
+
+    sendJson(session, {
+      type: "init",
+      playerId: session.id,
+      isGuest: true,
+      world: initData.world,
+      payload: {
+        snapshot: initData.snapshot,
+        events: [
+          {
+            tick: initData.snapshot.tick,
+            category: "info",
+            message: `Playing as ${guestName} (guest progress is not saved on the server).`
+          }
+        ]
+      }
+    });
+    broadcastEvent(`${session.name} joined as a guest.`);
+    return;
+  }
+
+  // Reject any gameplay or chat command before authentication / guest acceptance.
+  if (!session.authenticated) {
     return;
   }
 
   if (msg.type === "set_name") {
-    const cleanName = String(msg.name ?? "")
-      .trim()
-      .replace(/[^a-zA-Z0-9 _-]/g, "")
-      .slice(0, 18);
+    const cleanName = sanitizeUsername(String(msg.name ?? ""));
     if (cleanName.length > 0 && cleanName !== session.name) {
       const oldName = session.name;
       session.name = cleanName;
-      session.sim.enqueueCommand({ type: "set_name", name: cleanName });
+      sharedSim.setPlayerNameFor(session.id, cleanName);
+      saveSessionState(session, true);
       broadcastEvent(`${oldName} is now known as ${cleanName}.`);
     }
     return;
@@ -168,21 +295,152 @@ function handleClientMessage(session: ClientSession, raw: string): void {
     return;
   }
 
-  session.sim.enqueueCommand(msg as unknown as ClientCommand);
+  if (msg.type === "logout") {
+    if (session.token) {
+      authStore.revokeToken(session.token);
+    }
+    session.socket.end();
+    return;
+  }
+
+  sharedSim.enqueueCommandFor(session.id, msg as unknown as ClientCommand);
 }
 
-const server = http.createServer((req, res) => {
-  res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(
-    JSON.stringify({
-      ok: true,
-      service: "osrs-browser-rpg-server",
-      playersOnline: sessions.size,
-      tickMs: TICK_MS,
-      seed: WORLD_SEED
-    })
-  );
-  void req;
+function sendHttpJson(
+  res: http.ServerResponse,
+  statusCode: number,
+  data: unknown
+): void {
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization"
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown> | null> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    req.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      if (totalBytes > 16_384) {
+        req.destroy();
+        resolve(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        resolve(parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null);
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on("error", () => resolve(null));
+  });
+}
+
+function extractBearerToken(req: http.IncomingMessage): string {
+  const header = req.headers.authorization ?? "";
+  if (header.toLowerCase().startsWith("bearer ")) {
+    return header.slice(7).trim();
+  }
+  return "";
+}
+
+const server = http.createServer(async (req, res) => {
+  const method = req.method ?? "GET";
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  const clientIp = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "unknown")
+    .split(",")[0]!
+    .trim();
+
+  if (method === "OPTIONS") {
+    res.writeHead(204, {
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization"
+    });
+    res.end();
+    return;
+  }
+
+  if (method === "POST" && url.pathname === "/auth/register") {
+    if (!authStore.checkRateLimit(clientIp)) {
+      sendHttpJson(res, 429, { error: "Too many attempts. Please wait a minute." });
+      return;
+    }
+    const body = await readJsonBody(req);
+    const result = authStore.register(
+      String(body?.username ?? ""),
+      String(body?.password ?? "")
+    );
+    if (!result.ok) {
+      sendHttpJson(res, result.status, { error: result.error });
+      return;
+    }
+    sendHttpJson(res, 201, { token: result.token, account: result.account });
+    return;
+  }
+
+  if (method === "POST" && url.pathname === "/auth/login") {
+    if (!authStore.checkRateLimit(clientIp)) {
+      sendHttpJson(res, 429, { error: "Too many attempts. Please wait a minute." });
+      return;
+    }
+    const body = await readJsonBody(req);
+    const result = authStore.login(
+      String(body?.username ?? ""),
+      String(body?.password ?? "")
+    );
+    if (!result.ok) {
+      sendHttpJson(res, result.status, { error: result.error });
+      return;
+    }
+    if (onlineAccountIds.has(result.account.id)) {
+      authStore.revokeToken(result.token);
+      sendHttpJson(res, 409, { error: "That account is already logged in." });
+      return;
+    }
+    sendHttpJson(res, 200, { token: result.token, account: result.account });
+    return;
+  }
+
+  if (method === "POST" && url.pathname === "/auth/logout") {
+    const token = extractBearerToken(req);
+    if (token) {
+      authStore.revokeToken(token);
+    }
+    sendHttpJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (method === "GET" && url.pathname === "/auth/me") {
+    const token = extractBearerToken(req);
+    const account = authStore.verifyToken(token);
+    if (!account) {
+      sendHttpJson(res, 401, { error: "Invalid or expired session." });
+      return;
+    }
+    sendHttpJson(res, 200, { account });
+    return;
+  }
+
+  sendHttpJson(res, 200, {
+    ok: true,
+    service: "osrs-browser-rpg-server",
+    sharedWorld: true,
+    playersOnline: sessions.size,
+    savedPlayers: playerStore.count,
+    registeredAccounts: authStore.count,
+    tickMs: TICK_MS,
+    seed: WORLD_SEED
+  });
 });
 
 server.on("upgrade", (req, socket) => {
@@ -204,30 +462,20 @@ server.on("upgrade", (req, socket) => {
   );
 
   const id = `p-${nextPlayerNum++}`;
-  const sim = new GameSimulation(WORLD_SEED, true);
   const session: ClientSession = {
     id,
     name: `Player ${nextPlayerNum - 1}`,
+    authenticated: false,
+    isGuest: false,
+    accountId: undefined,
+    saveKey: undefined,
+    token: undefined,
     socket,
-    sim,
     pendingEvents: [],
     lastSentChunkKey: undefined,
     buffer: Buffer.alloc(0)
   };
   sessions.set(id, session);
-
-  // Send initial snapshot + world immediately on connect.
-  const initSnap = sim.getSnapshot();
-  session.lastSentChunkKey = initSnap.chunkKey;
-  sendJson(session, {
-    type: "init",
-    playerId: id,
-    world: sim.world,
-    payload: {
-      snapshot: { ...initSnap, otherPlayers: [] },
-      events: [{ tick: initSnap.tick, category: "info", message: `Connected to server (${sessions.size} online).` }]
-    }
-  });
 
   socket.on("data", (chunk: Buffer) => {
     session.buffer = Buffer.concat([session.buffer, chunk]);
@@ -236,76 +484,74 @@ server.on("upgrade", (req, socket) => {
 
   const cleanup = (): void => {
     if (!sessions.has(id)) return;
+    if (session.authenticated) {
+      saveSessionState(session, true);
+      sharedSim.removePlayer(id);
+      if (session.accountId && onlineAccountIds.get(session.accountId) === id) {
+        onlineAccountIds.delete(session.accountId);
+      }
+      broadcastEvent(`${session.name} logged out.`);
+    }
     sessions.delete(id);
-    broadcastEvent(`${session.name} left the world.`);
   };
   socket.on("close", cleanup);
   socket.on("error", cleanup);
 });
 
-// Shared authoritative 600ms tick loop broadcasting per-player state + remote players
+// Shared authoritative 600ms tick loop advancing one world for all players
 setInterval(() => {
-  if (sessions.size === 0) {
+  let activeCount = 0;
+  for (const s of sessions.values()) {
+    if (s.authenticated) activeCount++;
+  }
+  if (activeCount === 0) {
     return;
   }
 
-  // Step every connected player's simulation tick
-  const snapshots = new Map<string, { snap: ReturnType<GameSimulation["getSnapshot"]>; events: GameEvent[] }>();
-  for (const s of sessions.values()) {
-    const events: GameEvent[] = [];
-    const unsub = s.sim.subscribe((payload) => {
-      events.push(...payload.events);
-    });
-    // Advance one deterministic simulation tick via private stepTick
-    (s.sim as unknown as { stepTick: () => void }).stepTick();
-    unsub();
-    if (s.pendingEvents.length > 0) {
-      events.push(...s.pendingEvents);
-      s.pendingEvents.length = 0;
-    }
-    snapshots.set(s.id, { snap: s.sim.getSnapshot(), events });
-  }
+  serverTickCounter += 1;
+  const tickResults = sharedSim.stepSharedTick();
 
-  // Build remote-player list and send each client its own snapshot + otherPlayers
   for (const target of sessions.values()) {
-    const own = snapshots.get(target.id);
-    if (!own) continue;
+    if (!target.authenticated) continue;
+    const result = tickResults.get(target.id);
+    if (!result) continue;
 
-    const otherPlayers: RemotePlayerSnapshot[] = [];
-    for (const other of sessions.values()) {
-      if (other.id === target.id) continue;
-      const os = snapshots.get(other.id)?.snap;
-      if (!os) continue;
-      otherPlayers.push({
-        id: other.id,
-        name: other.name,
-        x: os.player.x,
-        z: os.player.z,
-        prevX: os.player.prevX,
-        prevZ: os.player.prevZ,
-        facingAngle: os.player.facingAngle,
-        action: os.player.action,
-        currentHp: os.player.currentHp,
-        maxHp: os.player.skills.hitpoints.level
-      });
+    const events = result.events.length > 0 ? [...result.events] : [];
+    if (target.pendingEvents.length > 0) {
+      events.push(...target.pendingEvents);
+      target.pendingEvents.length = 0;
     }
 
-    const chunkChanged = own.snap.chunkKey !== target.lastSentChunkKey;
+    const chunkChanged = result.snapshot.chunkKey !== target.lastSentChunkKey;
     if (chunkChanged) {
-      target.lastSentChunkKey = own.snap.chunkKey;
+      target.lastSentChunkKey = result.snapshot.chunkKey;
     }
 
     sendJson(target, {
       type: "tick",
-      world: chunkChanged ? target.sim.world : undefined,
+      world: chunkChanged ? result.world : undefined,
       payload: {
-        snapshot: { ...own.snap, otherPlayers },
-        events: own.events
+        snapshot: result.snapshot,
+        events
       }
     });
   }
+
+  if (serverTickCounter % AUTO_SAVE_INTERVAL_TICKS === 0) {
+    saveAllOnlinePlayers();
+  }
 }, TICK_MS);
 
+function handleShutdown(): void {
+  saveAllOnlinePlayers();
+  authStore.flush();
+  process.exit(0);
+}
+process.on("SIGINT", handleShutdown);
+process.on("SIGTERM", handleShutdown);
+
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`OSRS Browser RPG WebSocket server listening on ws://0.0.0.0:${PORT} (seed=${WORLD_SEED})`);
+  console.log(
+    `OSRS Browser RPG WebSocket server listening on ws://0.0.0.0:${PORT} (seed=${WORLD_SEED}, accounts=${authStore.count}, saves=${playerStore.count})`
+  );
 });

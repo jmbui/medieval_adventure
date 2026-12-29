@@ -2,21 +2,27 @@ import type { ClientCommand, TickPayload } from "../shared/protocol.ts";
 import type { SavedGameState, WorldChunk } from "../shared/types.ts";
 import type { IGameTransport } from "./transport.ts";
 
+export interface WebSocketTransportOptions {
+  readonly token?: string;
+  readonly guestName?: string;
+  readonly onAuthError?: (message: string) => void;
+}
+
 /**
  * WebSocket transport connecting the static browser client to a hosted
  * `server/index.ts` multiplayer server.
  */
 export class WebSocketTransport implements IGameTransport {
   private readonly url: string;
-  private readonly playerName: string;
+  private readonly options: WebSocketTransportOptions;
   private ws: WebSocket | null = null;
   private readonly listeners = new Set<(payload: TickPayload) => void>();
   private lastSave: SavedGameState | null = null;
   private activeWorld: WorldChunk = { size: 400, tiles: [], objects: [], npcs: [] };
 
-  constructor(url: string, playerName = "Adventurer") {
+  constructor(url: string, options: WebSocketTransportOptions = {}) {
     this.url = url;
-    this.playerName = playerName;
+    this.options = options;
   }
 
   public get world(): WorldChunk {
@@ -31,14 +37,22 @@ export class WebSocketTransport implements IGameTransport {
     this.ws = ws;
 
     ws.addEventListener("open", () => {
-      ws.send(JSON.stringify({ type: "join", name: this.playerName }));
+      if (this.options.token) {
+        ws.send(JSON.stringify({ type: "auth", token: this.options.token }));
+      } else {
+        ws.send(JSON.stringify({ type: "guest", name: this.options.guestName }));
+      }
     });
 
     ws.addEventListener("message", (evt) => {
-      let msg: { type: string; world?: WorldChunk; payload?: TickPayload };
+      let msg: { type: string; message?: string; world?: WorldChunk; payload?: TickPayload };
       try {
         msg = JSON.parse(String(evt.data));
       } catch {
+        return;
+      }
+      if (msg.type === "auth_error") {
+        this.options.onAuthError?.(msg.message ?? "Authentication failed.");
         return;
       }
       if (msg.world) {

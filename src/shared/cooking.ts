@@ -9,6 +9,71 @@ export interface CookingRecipe {
   readonly healAmount: number;
 }
 
+export interface BakingRecipe {
+  readonly outputItemId: CookedItemId;
+  readonly ingredients: readonly { readonly itemId: ItemId; readonly quantity: number }[];
+  readonly requiredLevel: number;
+  readonly xpReward: number;
+  readonly healAmount: number;
+}
+
+/**
+ * Flour-based baking recipes connecting the Local Farm's grain mill to Cooking and Pottery.
+ * Pie recipes return their empty pie_dish when eaten.
+ */
+export const BAKING_RECIPES: readonly BakingRecipe[] = [
+  {
+    outputItemId: "bread",
+    ingredients: [{ itemId: "flour", quantity: 1 }],
+    requiredLevel: 1,
+    xpReward: 30,
+    healAmount: 5
+  },
+  {
+    outputItemId: "meat_pasty",
+    ingredients: [
+      { itemId: "flour", quantity: 1 },
+      { itemId: "raw_meat", quantity: 1 }
+    ],
+    requiredLevel: 8,
+    xpReward: 45,
+    healAmount: 7
+  },
+  {
+    outputItemId: "fish_pie",
+    ingredients: [
+      { itemId: "flour", quantity: 1 },
+      { itemId: "raw_trout", quantity: 1 },
+      { itemId: "pie_dish", quantity: 1 }
+    ],
+    requiredLevel: 18,
+    xpReward: 80,
+    healAmount: 10
+  },
+  {
+    outputItemId: "hearty_pie",
+    ingredients: [
+      { itemId: "flour", quantity: 1 },
+      { itemId: "raw_salmon", quantity: 1 },
+      { itemId: "pie_dish", quantity: 1 }
+    ],
+    requiredLevel: 32,
+    xpReward: 115,
+    healAmount: 12
+  },
+  {
+    outputItemId: "lobster_pie",
+    ingredients: [
+      { itemId: "flour", quantity: 1 },
+      { itemId: "raw_lobster", quantity: 1 },
+      { itemId: "pie_dish", quantity: 1 }
+    ],
+    requiredLevel: 48,
+    xpReward: 150,
+    healAmount: 15
+  }
+];
+
 /**
  * Recipes for cooking raw fish and meat on the courtyard campfire.
  */

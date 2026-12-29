@@ -38,6 +38,7 @@ export type ClientCommand =
   | { readonly type: "fire_pottery"; readonly unfiredItemId: ItemId }
   | { readonly type: "craft_item"; readonly itemId: ItemId }
   | { readonly type: "cook_dish"; readonly outputItemId: ItemId }
+  | { readonly type: "bake_item"; readonly outputItemId: ItemId }
   | {
       readonly type: "fletch_item";
       readonly recipeKind: "shaft" | "bow" | "round_shield" | "arrow";
@@ -86,7 +87,6 @@ export type ClientCommand =
   | { readonly type: "drop_item"; readonly slotIndex: number }
   | { readonly type: "chat_say"; readonly message: string }
   | { readonly type: "set_name"; readonly name: string }
-  | { readonly type: "reset_player" }
   | { readonly type: "load_save"; readonly save: SavedGameState };
 
 /**

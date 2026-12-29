@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { COOKING_RECIPES } from "../src/shared/cooking.ts";
+import { BAKING_RECIPES, COOKING_RECIPES } from "../src/shared/cooking.ts";
 import {
   computeBaseMaxMana,
   computeManaRegenIntervalTicks,
@@ -36,6 +36,7 @@ import {
 } from "../src/shared/equipment.ts";
 import { WOODCRAFT_RECIPES, getArrowAssemblyInfo } from "../src/shared/fletching.ts";
 import { NPC_DEFS } from "../src/shared/npcs.ts";
+import { SHOPS } from "../src/shared/shops.ts";
 import { FORGING_RECIPES, FUEL_VALUES, SMELTING_RECIPES } from "../src/shared/smithing.ts";
 
 describe("shared data & XP curve", () => {
@@ -87,13 +88,14 @@ describe("shared data & XP curve", () => {
 });
 
 describe("equipment generation", () => {
-  it("generates all 114 metal and wood equipment definitions", () => {
+  it("generates all 118 metal, wood, and wand equipment definitions", () => {
     const defs = buildEquipmentDefs();
-    // 6 metals * 11 items (pickaxe, axe, knife, sword, mace, battle_axe, battle_shield, kite_shield, helmet, platelegs, platebody) = 66
-    // 6 woods * 2 items (round_shield, bow) = 12
-    // 6 woods * 6 metals arrows = 36
-    // Total = 114
+    // 6 metals * 11 items = 66, 6 woods * 2 items = 12, 6 woods * 6 metals arrows = 36 => 114
     assert.equal(Object.keys(defs).length, 114);
+    for (const wandId of ["apprentice_wand", "oak_wand", "willow_wand", "arcane_wand"] as const) {
+      assert.equal(ITEM_DEFS[wandId].category, "staff");
+      assert.equal(ITEM_DEFS[wandId].equipSlot, "weapon");
+    }
   });
 
   it("marks bows and battle axes as two-handed weapons", () => {
@@ -243,6 +245,69 @@ describe("crafting & NPC recipe integrity", () => {
       const cooked = ITEM_DEFS[recipe.cookedItemId];
       assert.ok(cooked, `missing cooked ${recipe.cookedItemId}`);
       assert.equal(cooked.healAmount, recipe.healAmount);
+    }
+  });
+
+  it("defines valid specialty Capital City shops with accurate stock categories", () => {
+    const expectedShops = [
+      "general_store",
+      "rune_magic_shop",
+      "armor_shop",
+      "shield_shop",
+      "axe_shop",
+      "archers_hut",
+      "sword_shop"
+    ] as const;
+    for (const id of expectedShops) {
+      const shop = SHOPS[id];
+      assert.ok(shop && shop.items.length > 0, `missing shop ${id}`);
+      for (const entry of shop.items) {
+        assert.ok(ITEM_DEFS[entry.itemId], `${id} invalid item ${entry.itemId}`);
+        assert.ok(entry.buyPrice > 0, `${id} invalid price for ${entry.itemId}`);
+      }
+    }
+
+    // Shield Shop stocks shields only.
+    for (const entry of SHOPS.shield_shop.items) {
+      const cat = ITEM_DEFS[entry.itemId].category;
+      assert.ok(
+        cat === "round_shield" || cat === "battle_shield" || cat === "kite_shield",
+        `unexpected non-shield item ${entry.itemId}`
+      );
+    }
+    // Armor Shop has platebody & platelegs for all 6 metal tiers.
+    assert.equal(SHOPS.armor_shop.items.length, 12);
+    // Axe Shop has wood axes & battle axes for all 6 metal tiers.
+    assert.equal(SHOPS.axe_shop.items.length, 12);
+    // Sword Shop has knives & swords for all 6 metal tiers.
+    assert.equal(SHOPS.sword_shop.items.length, 12);
+    // Archer's Hut has bows & arrows.
+    assert.ok(SHOPS.archers_hut.items.some((e) => ITEM_DEFS[e.itemId].category === "bow"));
+    assert.ok(SHOPS.archers_hut.items.some((e) => ITEM_DEFS[e.itemId].category === "arrow"));
+    // Rune/Magic Store stocks staves, wands, and runes.
+    assert.ok(SHOPS.rune_magic_shop.items.some((e) => e.itemId.endsWith("_staff") || e.itemId.startsWith("staff_")));
+    assert.ok(SHOPS.rune_magic_shop.items.some((e) => e.itemId.endsWith("_wand")));
+    assert.ok(SHOPS.rune_magic_shop.items.some((e) => ITEM_DEFS[e.itemId].category === "rune"));
+  });
+
+  it("defines valid flour baking recipes matching output item definitions", () => {
+    assert.ok(BAKING_RECIPES.length >= 5);
+    for (const recipe of BAKING_RECIPES) {
+      const out = ITEM_DEFS[recipe.outputItemId];
+      assert.ok(out, `missing baked item ${recipe.outputItemId}`);
+      assert.equal(out.category, "food");
+      assert.equal(out.healAmount, recipe.healAmount);
+      assert.ok(
+        recipe.ingredients.some((i) => i.itemId === "flour"),
+        `${recipe.outputItemId} should require flour`
+      );
+      for (const ing of recipe.ingredients) {
+        assert.ok(ITEM_DEFS[ing.itemId], `missing ingredient ${ing.itemId}`);
+        assert.ok(ing.quantity >= 1);
+      }
+      if (recipe.ingredients.some((i) => i.itemId === "pie_dish")) {
+        assert.equal(out.returnsItemId, "pie_dish");
+      }
     }
   });
 
