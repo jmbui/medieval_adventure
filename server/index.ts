@@ -492,7 +492,7 @@ const server = http.createServer(async (req, res) => {
 
   sendHttpJson(res, 200, {
     ok: true,
-    service: "osrs-browser-rpg-server",
+    service: "banereach-server",
     sharedWorld: true,
     playersOnline: sessions.size,
     savedPlayers: playerStore.count,
@@ -611,6 +611,6 @@ process.on("SIGTERM", handleShutdown);
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log(
-    `OSRS Browser RPG WebSocket server listening on ws://0.0.0.0:${PORT} (seed=${WORLD_SEED}, accounts=${authStore.count}, saves=${playerStore.count})`
+    `Banereach WebSocket server listening on ws://0.0.0.0:${PORT} (seed=${WORLD_SEED}, accounts=${authStore.count}, saves=${playerStore.count})`
   );
 });

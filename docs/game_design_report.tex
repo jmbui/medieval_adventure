@@ -22,13 +22,13 @@
   colorlinks=true,
   linkcolor=accent,
   urlcolor=accent,
-  pdftitle={OSRS Browser RPG -- Game Design Report},
+  pdftitle={Banereach -- Game Design Report},
   pdfauthor={Engineering Design Documentation}
 }
 
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\textcolor{muted}{OSRS Browser RPG -- Game Design Report}}
+\fancyhead[L]{\small\textcolor{muted}{Banereach -- Game Design Report}}
 \fancyhead[R]{\small\textcolor{muted}{Phase 2 In Progress \textbullet\ 10$\times$10 World \textbullet\ Seed 2032}}
 \fancyfoot[C]{\small\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -46,7 +46,7 @@
   \pagenumbering{gobble}
   \centering
   \vspace*{2.0cm}
-  {\Huge\bfseries OSRS Browser RPG\par}
+  {\Huge\bfseries Banereach\par}
   \vspace{0.4cm}
   {\Large\textcolor{accent}{Game Design \& Technical Specification Report}\par}
   \vspace{0.25cm}
@@ -79,7 +79,7 @@
 % -----------------------------------------------------------------------------
 \section{Executive Summary \& Problem Statement}
 % -----------------------------------------------------------------------------
-The \textbf{OSRS Browser RPG} is a single-player, Old School RuneScape (OSRS)-inspired browser role-playing game built to run with zero backend requirements while maintaining a clean client--server boundary for future multiplayer hosting. The core engineering objective is to decouple all game rules, tick timing, pathfinding, and state mutations from rendering and DOM manipulation so that the exact same simulation module can execute locally or inside a Node.js WebSocket server.
+\textbf{Banereach} is a single-player, Old School RuneScape (OSRS)-inspired browser role-playing game set in the Kingdom of Banereach—built around risk, peril, and adventure—with zero backend requirements while maintaining a clean client--server boundary for future multiplayer hosting. The core engineering objective is to decouple all game rules, tick timing, pathfinding, and state mutations from rendering and DOM manipulation so that the exact same simulation module can execute locally or inside a Node.js WebSocket server.
 
 With \textbf{Phase 1} complete, the repository includes:
 \begin{itemize}[leftmargin=1.4em,itemsep=2pt]

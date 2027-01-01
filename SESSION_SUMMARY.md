@@ -1,4 +1,6 @@
-# OSRS Browser RPG — Session Summary
+# Banereach — Session Summary
+
+> **Setting**: The Kingdom of Banereach (risk, peril, and adventure across towns, cities, villages, and untamed wilderness)
 
 > **Live Client (GitHub Pages)**: `https://jmbui.github.io/medieval_adventure/`  
 > **Repository**: `https://github.com/jmbui/medieval_adventure`  

@@ -172,7 +172,8 @@ async function bootstrap(): Promise<void> {
     canvas,
     transport.world,
     (cmd) => transport.send(cmd),
-    (label) => hud.setHoverLabel(label)
+    (label) => hud.setHoverLabel(label),
+    (target) => (target ? hud.openPlayerContextMenu(target) : hud.closePlayerContextMenu())
   );
 
   transport.onTick((payload) => {

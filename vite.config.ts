@@ -7,6 +7,13 @@ export default defineConfig({
     open: true
   },
   build: {
-    target: "es2022"
+    target: "es2022",
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ["three"]
+        }
+      }
+    }
   }
 });

@@ -1,6 +1,6 @@
-# OSRS Browser RPG
+# Banereach
 
-A browser-based, tile-driven 3D role-playing game modeled after Old School RuneScape (OSRS), built with **TypeScript**, **Vite**, and **Three.js**.
+A browser-based, tile-driven 3D role-playing game set in the **Kingdom of Banereach**—a realm forged by risk, peril, and adventure. Built with **TypeScript**, **Vite**, and **Three.js**, with planned world expansions adding new towns, cities, villages, and dangerous wilderness to explore.
 
 - **Play solo (GitHub Pages)**: https://jmbui.github.io/medieval_adventure/
 - **Documentation**: [SESSION_SUMMARY.md](file:///Users/justin/Documents/OSRS%20Clone/SESSION_SUMMARY.md) • [docs/game_design_report.pdf](file:///Users/justin/Documents/OSRS%20Clone/docs/game_design_report.pdf)

@@ -1,3 +1,5 @@
+import banereachLogoUrl from "../assets/banereach-logo.jpg";
+
 export interface AuthAccount {
   readonly id: string;
   readonly username: string;
@@ -122,7 +124,7 @@ export function showAuthModal(
 
     overlay.innerHTML = `
       <div class="logout-card">
-        <h2>Shared World Login</h2>
+        <img class="auth-logo" src="${banereachLogoUrl}" alt="Banereach" />
         <p>Log in to save your character on the server, or jump in as a guest.</p>
         <div class="auth-tabs" role="tablist">
           <button type="button" class="auth-tab is-active" data-mode="login">Log In</button>

@@ -3487,16 +3487,33 @@ export class GameSimulation {
     }
     if (rewards.items) {
       for (const item of rewards.items) {
-        if (!this.addItemToInventory(item.itemId, item.quantity)) {
-          this.groundItems.push({
-            id: this.nextGroundItemId++,
-            itemId: item.itemId,
-            quantity: item.quantity,
-            x: this.player.x,
-            z: this.player.z,
-            droppedAtTick: this.tick,
-            despawnAtTick: this.tick + GROUND_ITEM_DESPAWN_TICKS
-          });
+        const def = ITEM_DEFS[item.itemId];
+        if (def.stackable) {
+          if (!this.addItemToInventory(item.itemId, item.quantity)) {
+            this.groundItems.push({
+              id: this.nextGroundItemId++,
+              itemId: item.itemId,
+              quantity: item.quantity,
+              x: this.player.x,
+              z: this.player.z,
+              droppedAtTick: this.tick,
+              despawnAtTick: this.tick + GROUND_ITEM_DESPAWN_TICKS
+            });
+          }
+        } else {
+          for (let i = 0; i < item.quantity; i++) {
+            if (!this.addItemToInventory(item.itemId, 1)) {
+              this.groundItems.push({
+                id: this.nextGroundItemId++,
+                itemId: item.itemId,
+                quantity: 1,
+                x: this.player.x,
+                z: this.player.z,
+                droppedAtTick: this.tick,
+                despawnAtTick: this.tick + GROUND_ITEM_DESPAWN_TICKS
+              });
+            }
+          }
         }
       }
     }
@@ -4408,6 +4425,9 @@ export class GameSimulation {
   }
 
   private addItemToInventory(itemId: ItemId, quantity: number): boolean {
+    if (quantity <= 0) {
+      return true;
+    }
     if (ITEM_DEFS[itemId].stackable) {
       const existingIdx = this.player.inventory.findIndex((slot) => slot?.itemId === itemId);
       if (existingIdx !== -1) {
@@ -4418,13 +4438,29 @@ export class GameSimulation {
         };
         return true;
       }
+      const idx = this.player.inventory.findIndex((slot) => slot === null);
+      if (idx === -1) {
+        return false;
+      }
+      this.player.inventory[idx] = { itemId, quantity };
+      return true;
     }
 
-    const idx = this.player.inventory.findIndex((slot) => slot === null);
-    if (idx === -1) {
+    const freeIndices: number[] = [];
+    for (let i = 0; i < this.player.inventory.length; i++) {
+      if (this.player.inventory[i] === null) {
+        freeIndices.push(i);
+        if (freeIndices.length === quantity) {
+          break;
+        }
+      }
+    }
+    if (freeIndices.length < quantity) {
       return false;
     }
-    this.player.inventory[idx] = { itemId, quantity };
+    for (const idx of freeIndices) {
+      this.player.inventory[idx] = { itemId, quantity: 1 };
+    }
     return true;
   }
 

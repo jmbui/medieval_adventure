@@ -169,8 +169,9 @@ describe("Quest simulation lifecycle and persistence", () => {
     assert.equal(after.player.coins, coinsBefore + 40);
     assert.ok(after.player.skills.cooking.xp >= 120);
     assert.ok(after.player.skills.fishing.xp >= 100);
-    const hasTrout = after.player.inventory.some((s) => s?.itemId === "cooked_trout" && s.quantity >= 2);
-    assert.equal(hasTrout, true);
+    const troutSlots = after.player.inventory.filter((s) => s?.itemId === "cooked_trout");
+    assert.equal(troutSlots.length, 2);
+    assert.ok(troutSlots.every((s) => s?.quantity === 1));
   });
 
   it("enforces skill level requirements when talking to a quest giver", () => {

@@ -248,7 +248,19 @@ export class GameHud {
   private unreadChatCount = 0;
   private isPrayerPanelOpen = false;
   private showDebugOverlay = false;
+  private hasShownWelcome = false;
   private lastSnapshot: GameSnapshot | null = null;
+  private contextMenuEl: HTMLElement | null = null;
+  private readonly handleGlobalPointerDown = (event: PointerEvent): void => {
+    if (this.contextMenuEl && !this.contextMenuEl.contains(event.target as Node)) {
+      this.closePlayerContextMenu();
+    }
+  };
+  private readonly handleGlobalKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && this.contextMenuEl) {
+      this.closePlayerContextMenu();
+    }
+  };
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -583,14 +595,6 @@ export class GameHud {
       }
       nameInput.blur();
     });
-
-    this.appendEvents([
-      {
-        tick: 0,
-        category: "info",
-        message: "Welcome! Click a nearby tree to chop logs."
-      }
-    ]);
   }
 
   private setActiveTab(tab: SidebarTab): void {
@@ -676,6 +680,17 @@ export class GameHud {
   public renderSnapshot(snapshot: GameSnapshot): void {
     this.lastSnapshot = snapshot;
     const p = snapshot.player;
+    if (!this.hasShownWelcome) {
+      this.hasShownWelcome = true;
+      const welcomeName = p.name?.trim() || "Adventurer";
+      this.appendEvents([
+        {
+          tick: snapshot.tick,
+          category: "info",
+          message: `Welcome to Banereach, ${welcomeName}`
+        }
+      ]);
+    }
     const debugText = `Tick ${snapshot.tick} • Tile (${p.x}, ${p.z}) • ${p.action}`;
     this.debugPillEl.textContent = debugText;
     this.settingsDebugEl.textContent = debugText;
@@ -1987,5 +2002,85 @@ export class GameHud {
       list.appendChild(row);
     }
     this.stationBodyEl.appendChild(list);
+  }
+
+  public openPlayerContextMenu(target: {
+    readonly playerId: string;
+    readonly playerName: string;
+    readonly x: number;
+    readonly z: number;
+    readonly screenX: number;
+    readonly screenY: number;
+  }): void {
+    this.closePlayerContextMenu();
+
+    const menu = document.createElement("div");
+    menu.className = "player-context-menu";
+
+    const header = document.createElement("div");
+    header.className = "player-context-menu-header";
+    header.textContent = target.playerName;
+    menu.appendChild(header);
+
+    const addOption = (label: string, onSelect: () => void, accentClass?: string): void => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = accentClass ? `player-context-menu-item ${accentClass}` : "player-context-menu-item";
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        this.closePlayerContextMenu();
+        onSelect();
+      });
+      menu.appendChild(btn);
+    };
+
+    addOption(
+      `Trade with ${target.playerName}`,
+      () => {
+        this.callbacks.onCommand({ type: "trade_request", targetName: target.playerName });
+      },
+      "is-trade"
+    );
+
+    addOption(`Whisper ${target.playerName}`, () => {
+      const chatInput = this.root.querySelector("#hud-chat-input") as HTMLInputElement | null;
+      if (chatInput) {
+        const formattedName = /\s/.test(target.playerName)
+          ? `"${target.playerName}"`
+          : target.playerName;
+        if (this.isChatCollapsed) {
+          this.isChatCollapsed = false;
+          this.chatPanelEl.classList.remove("is-collapsed");
+        }
+        chatInput.value = `/w ${formattedName} `;
+        chatInput.focus();
+      }
+    });
+
+    addOption(`Walk to ${target.playerName}`, () => {
+      this.callbacks.onCommand({ type: "walk_to", target: { x: target.x, z: target.z } });
+    });
+
+    addOption("Cancel", () => {});
+
+    this.root.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    const clampedX = Math.max(8, Math.min(target.screenX, window.innerWidth - rect.width - 8));
+    const clampedY = Math.max(8, Math.min(target.screenY, window.innerHeight - rect.height - 8));
+    menu.style.left = `${clampedX}px`;
+    menu.style.top = `${clampedY}px`;
+
+    this.contextMenuEl = menu;
+    window.addEventListener("pointerdown", this.handleGlobalPointerDown);
+    window.addEventListener("keydown", this.handleGlobalKeyDown);
+  }
+
+  public closePlayerContextMenu(): void {
+    if (this.contextMenuEl) {
+      this.contextMenuEl.remove();
+      this.contextMenuEl = null;
+    }
+    window.removeEventListener("pointerdown", this.handleGlobalPointerDown);
+    window.removeEventListener("keydown", this.handleGlobalKeyDown);
   }
 }

@@ -994,6 +994,17 @@ body,
   color: #f4d27d;
 }
 
+.auth-logo {
+  display: block;
+  width: 100%;
+  max-width: 310px;
+  height: auto;
+  margin: 0 auto 10px;
+  mix-blend-mode: lighten;
+  user-select: none;
+  pointer-events: none;
+}
+
 .logout-card p {
   margin: 0 0 18px;
   font-size: 0.9rem;
@@ -1909,4 +1920,52 @@ body,
   border: 1px solid #d95b5b;
   background: rgba(110, 34, 34, 0.65);
   color: #ffdede;
+}
+
+.player-context-menu {
+  position: fixed;
+  z-index: 110;
+  min-width: 176px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 178, 104, 0.65);
+  background: linear-gradient(180deg, rgba(35, 29, 22, 0.98), rgba(20, 17, 13, 0.98));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.player-context-menu-header {
+  padding: 4px 8px 5px;
+  border-bottom: 1px solid rgba(214, 178, 104, 0.25);
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #b8f7ff;
+  letter-spacing: 0.03em;
+}
+
+.player-context-menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #f3e4c3;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.player-context-menu-item:hover {
+  background: rgba(140, 107, 45, 0.35);
+  color: #fff6dc;
+}
+
+.player-context-menu-item.is-trade {
+  color: #f4d27d;
+  font-weight: 700;
 }

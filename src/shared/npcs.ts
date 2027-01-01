@@ -244,10 +244,10 @@ export const NPC_DEFS: Record<NpcKind, NpcDef> = {
     name: "King Aldric",
     role: "friendly",
     interactLabel: "Talk-to",
-    examine: "Ruler of the realm, seated in the great keep of King's Castle.",
+    examine: "Ruler of the Kingdom of Banereach, seated in the great keep of King's Castle.",
     wanderRadius: 1,
     dialogue: [
-      "Welcome to the throne hall of King's Castle, adventurer.",
+      "Welcome to the throne hall of King's Castle, adventurer—heart of the Kingdom of Banereach.",
       "Our capital thrives thanks to brave souls who tame the Monster Forest and sail the Royal Port.",
       "Scouts report bandits and a hill giant stalking the western woods—soon I shall issue a royal decree seeking champions."
     ]
