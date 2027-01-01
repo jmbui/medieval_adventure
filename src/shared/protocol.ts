@@ -46,6 +46,14 @@ export type ClientCommand =
       readonly metal?: MetalMaterial;
     }
   | { readonly type: "close_station" }
+  | { readonly type: "dialogue_choice"; readonly optionId: string }
+  | { readonly type: "close_dialogue" }
+  | { readonly type: "trade_request"; readonly targetName: string }
+  | { readonly type: "trade_add_item"; readonly slotIndex: number; readonly quantity?: number }
+  | { readonly type: "trade_remove_item"; readonly itemId: ItemId }
+  | { readonly type: "trade_set_coins"; readonly amount: number }
+  | { readonly type: "trade_accept" }
+  | { readonly type: "trade_cancel" }
   | { readonly type: "cook_item"; readonly rawItemId: ItemId }
   | { readonly type: "light_fire"; readonly slotIndex: number }
   | { readonly type: "bury_bones"; readonly slotIndex: number }
@@ -95,6 +103,7 @@ export type ClientCommand =
 export interface GameEvent {
   readonly tick: number;
   readonly category: "info" | "skill" | "warning";
+  readonly channel?: "game" | "chat";
   readonly message: string;
 }
 

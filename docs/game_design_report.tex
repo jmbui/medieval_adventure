@@ -60,9 +60,10 @@
     \textbf{Simulation Cadence:} & Discrete $600\text{\,ms}$ tick loop (authoritative core) \\
     \textbf{World Seed \& Size:} & \texttt{2032} ($10 \times 10$ chunks = $400 \times 400$ tiles, $3 \times 3$ streamed) \\
     \textbf{Implemented Skills:} & 15 (6 Combat, 3 Gathering, 6 Artisan / Utility) \\
+    \textbf{Gear \& Enemies:} & 114 generated items (incl.\ maces), 72 anvil recipes, 16 creatures (Lvl 1--28) \\
     \textbf{Currency \& Economy:} & \texttt{coins} + Coin Pouch, Reusable Shop UI, Chest ($16$/chest), Bank ($120$, $100\text{\,gp}$ unlock) \\
-    \textbf{Automated Tests:} & 66 unit tests across 18 suites (\texttt{node:test}) \\
-    \textbf{Build Status:} & \texttt{tsc --noEmit \&\& vite build} (0 errors, $\approx 728\text{\,kB}$ JS) \\
+    \textbf{Automated Tests:} & 67 unit tests across 18 suites (\texttt{node:test}) \\
+    \textbf{Build Status:} & \texttt{tsc --noEmit \&\& vite build} (0 errors, $\approx 753\text{\,kB}$ JS) \\
     \textbf{Report Date:} & December 27, 2026 \\
   \end{tabular}
 
@@ -108,7 +109,7 @@ The codebase is organized into five isolated layers (Table~\ref{tab:architecture
     Simulation & \texttt{src/sim/} & Authoritative $600\text{\,ms}$ tick loop, $10\times 10$ map (\texttt{worldMap.ts}), $3\times 3$ streaming (\texttt{worldStream.ts}) \\
     Transport & \texttt{src/transport/} & \texttt{IGameTransport} interface and \texttt{LocalTransport(seed, openWorld)} \\
     Client & \texttt{src/client/} & Three.js renderer (roofs, lanterns), 2D minimap, 6-tab HUD, Shop UI, SVG icons \\
-    Tests & \texttt{tests/} & Native TypeScript \texttt{node:test} suites (66 passing tests) \\
+    Tests & \texttt{tests/} & Native TypeScript \texttt{node:test} suites (67 passing tests) \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -406,6 +407,13 @@ The game runs on a deterministic \textbf{$10 \times 10$ chunk ($400 \times 400$ 
   \end{tabular}
 \end{table}
 
+\subsection{Combat Level \& Enemy Threat Color Coding}
+Player Combat Level ($3\text{--}126$) uses the classic OSRS formula implemented in \texttt{computeCombatLevel()}:
+\begin{equation}
+  C_{\text{player}} = \max\!\left(3,\; \left\lfloor 0.25\left(L_{\text{def}} + L_{\text{HP}} + \left\lfloor\frac{L_{\text{pry}}}{2}\right\rfloor\right) + \max\!\left(0.325(L_{\text{atk}} + L_{\text{str}}),\; 0.325\lfloor 1.5 L_{\text{rng}}\rfloor,\; 0.325\lfloor 1.5 L_{\text{mag}}\rfloor\right) \right\rfloor\right).
+\end{equation}
+Enemy threat colors (\texttt{getThreatColor}) compare $\Delta = C_{\text{npc}} - C_{\text{player}}$ across hover tooltips and minimap dots: bright green ($\Delta \le -10$), lime ($-9\text{ to }-4$), yellow-green ($-3\text{ to }-1$), yellow ($0$), orange ($+1\text{ to }+3$), red-orange ($+4\text{ to }+6$), and red ($\Delta \ge +7$).
+
 \section{Creatures, Combat Stats \& Loot Tables}
 \begin{table}[h!]
   \centering
@@ -418,11 +426,20 @@ The game runs on a deterministic \textbf{$10 \times 10$ chunk ($400 \times 400$ 
     \midrule
     Chicken & 1 & 5 & 1 & 1 & Bones (100\%), Raw chicken (75\%), Coins $\times 2$ (50\%), Air rune $\times 3$ (35\%) \\
     Cow & 2 & 8 & 1 & 1 & Bones (100\%), Cowhide (100\%), Raw meat (80\%), Coins $\times 3$ (35\%) \\
+    River crab & 2 & 7 & 1 & 2 & Bones (100\%), Raw shrimp (70\%), Coins $\times 4$ (55\%) \\
     Giant rat & 3 & 10 & 2 & 2 & Bones (100\%), Coins $\times 5$ (65\%), Raw meat (65\%), Cowhide (40\%), Water rune $\times 3$ (35\%), Earth rune $\times 3$ (30\%), Bone amulet (25\%), Novice tome (10\%) \\
+    Imp & 3 & 9 & 2 & 2 & Bones (100\%), Coins $\times 6$ (65\%), Fire rune $\times 3$ (45\%), Air rune $\times 3$ (35\%), Water/Earth rune $\times 2$ (25\%) \\
+    Wild boar & 4 & 13 & 2 & 3 & Bones (100\%), Raw meat (85\%), Cowhide (45\%), Coins $\times 8$ (65\%) \\
     Goblin & 5 & 16 & 3 & 4 & Bones (100\%), Coins $\times 12$ (80\%), Copper ore (35\%), Fire rune $\times 4$ (35\%), Air rune $\times 4$ (30\%), Arrowtips $\times 5$ (30\%), Traveler's cape (25\%), Wizard hat (12\%) \\
+    Street thug & 6 & 18 & 3 & 4 & Bones (100\%), Coins $\times 15$ (80\%), Copper mace (12\%), Copper arrowtips $\times 5$ (30\%), Leather cowl (15\%) \\
     Forest wolf & 8 & 22 & 4 & 5 & Bones (100\%), Coins $\times 18$ (75\%), Raw meat (70\%), Earth rune $\times 4$ (30\%), Iron arrowtips $\times 5$ (25\%) \\
+    Giant spider & 10 & 24 & 4 & 6 & Bones (100\%), Coins $\times 16$ (70\%), Earth rune $\times 4$ (35\%), Uncut sapphire (18\%) \\
     Skeleton & 12 & 30 & 5 & 7 & Big bones (100\%), Coins $\times 26$ (85\%), Iron ore (30\%), Fire rune $\times 5$ (35\%), Water rune $\times 5$ (30\%), Scholar's grimoire (8\%) \\
+    Bandit & 15 & 36 & 6 & 9 & Bones (100\%), Coins $\times 32$ (85\%), Iron mace (10\%), Steel arrowtips $\times 5$ (25\%), Leather body (15\%) \\
     Rock golem & 18 & 44 & 7 & 12 & Big bones (100\%), Coins $\times 42$ (90\%), Coal ore (45\%), Silver ore (35\%), Gold ore (20\%), Uncut ruby (15\%), Mithril ore (15\%) \\
+    Dark wizard & 20 & 42 & 7 & 10 & Bones (100\%), Coins $\times 38$ (85\%), Elemental runes $\times 6$ (35--45\%), Wizard robe (12\%), Staff of fire (8\%) \\
+    Grizzly bear & 22 & 54 & 8 & 13 & Big bones (100\%), Raw meat $\times 2$ (90\%), Cowhide (70\%), Coins $\times 45$ (80\%), Uncut emerald (20\%) \\
+    Hill giant & 28 & 72 & 10 & 16 & Big bones (100\%), Coins $\times 65$ (90\%), Steel mace (8\%), Coal ore (40\%), Uncut ruby (18\%), Mithril ore (20\%) \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -431,7 +448,7 @@ The game runs on a deterministic \textbf{$10 \times 10$ chunk ($400 \times 400$ 
 \section{Verification, Trade-offs \& Phase 2 Roadmap}
 % -----------------------------------------------------------------------------
 \subsection{Automated Verification}
-All core subsystems are exercised by 66 automated tests in 18 suites running natively via \texttt{node --test tests/*.test.ts} ($\approx 370\text{\,ms}$ execution time), covering:
+All core subsystems are exercised by 67 automated tests in 18 suites running natively via \texttt{node --test tests/*.test.ts} ($\approx 316\text{\,ms}$ execution time), covering:
 \begin{itemize}[leftmargin=1.4em,itemsep=1pt]
   \item XP curve round-tripping for every integer level $1 \dots 99$, plus Option~A HP/Mana regen curves.
   \item BFS pathfinding, obstacle routing, and diagonal corner-cutting prevention.

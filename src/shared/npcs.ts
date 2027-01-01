@@ -47,8 +47,8 @@ export const NPC_DEFS: Record<NpcKind, NpcDef> = {
     kind: "mage_trainer",
     name: "Mage Alaric",
     role: "friendly",
-    interactLabel: "Train Magic",
-    examine: "An arcane scholar who teaches the elemental arts.",
+    interactLabel: "Talk-to",
+    examine: "An arcane scholar based in the Capital City Arcane Emporium.",
     wanderRadius: 1,
     dialogue: [
       "The arcane flows through air, water, earth, and fire—channeled by your own mana.",

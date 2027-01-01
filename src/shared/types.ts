@@ -365,6 +365,7 @@ export type ItemId =
   | "coin_pouch"
   | "wheat"
   | "flour"
+  | "royal_grimoire"
   | PickaxeItemId
   | WoodAxeItemId
   | KnifeItemId
@@ -482,6 +483,53 @@ export type StationKind =
   | "bank"
   | "shop";
 
+export type QuestId =
+  | "campfire_feast"
+  | "forging_bronze"
+  | "royal_port_charter"
+  | "awakening_the_amulet"
+  | "missing_grimoire"
+  | "echoes_of_mithril"
+  | "crowns_bounty";
+
+export type QuestStatus = "not_started" | "in_progress" | "completed";
+
+export interface QuestProgressState {
+  status: QuestStatus;
+  progress: Record<string, number>;
+}
+
+export interface DialogueOption {
+  readonly id: string;
+  readonly label: string;
+  readonly action: "accept_quest" | "complete_quest" | "decline" | "next" | "open_shop" | "close";
+  readonly questId?: QuestId;
+}
+
+export interface ActiveDialogueState {
+  readonly npcId: number;
+  readonly npcKind: NpcKind;
+  readonly speakerName: string;
+  readonly text: string;
+  readonly options: readonly DialogueOption[];
+}
+
+export interface TradeOfferItem {
+  readonly itemId: ItemId;
+  readonly quantity: number;
+}
+
+export interface ActiveTradeState {
+  readonly partnerId: string;
+  readonly partnerName: string;
+  readonly myOffer: readonly TradeOfferItem[];
+  readonly theirOffer: readonly TradeOfferItem[];
+  readonly myCoins: number;
+  readonly theirCoins: number;
+  readonly myAccepted: boolean;
+  readonly theirAccepted: boolean;
+}
+
 export type HitStyle = "melee" | "ranged" | "magic";
 
 export interface PlayerState {
@@ -497,11 +545,14 @@ export interface PlayerState {
   targetObjectId: number | null;
   activeStation: StationKind | null;
   activeShopId: ShopId | null;
+  activeDialogue: ActiveDialogueState | null;
+  activeTrade?: ActiveTradeState | null;
   furnaceFuel: number;
   currentHp: number;
   currentPrayer: number;
   activePrayers: PrayerId[];
   magicUnlocked: boolean;
+  claimedMagePack?: boolean;
   currentMana: number;
   runePouch: Record<RuneItemId, number>;
   coins: number;
@@ -519,6 +570,7 @@ export interface PlayerState {
   equipment: Record<EquipmentSlot, InventorySlot | null>;
   toolBelt: Record<ToolBeltSlot, InventorySlot | null>;
   skills: Record<SkillId, SkillState>;
+  quests: Partial<Record<QuestId, QuestProgressState>>;
 }
 
 export type NpcKind =
@@ -661,6 +713,7 @@ export interface SavedGameState {
   readonly furnaceFuel?: number;
   readonly currentPrayer?: number;
   readonly magicUnlocked?: boolean;
+  readonly claimedMagePack?: boolean;
   readonly currentMana?: number;
   readonly runePouch?: Partial<Record<RuneItemId, number>>;
   readonly coins?: number;
@@ -669,5 +722,6 @@ export interface SavedGameState {
   readonly chest?: Partial<Record<ItemId, number>>;
   readonly bankUnlocked?: boolean;
   readonly bank?: Partial<Record<ItemId, number>>;
+  readonly quests?: Partial<Record<QuestId, QuestProgressState>>;
   readonly skills: Record<SkillId, SkillState>;
 }

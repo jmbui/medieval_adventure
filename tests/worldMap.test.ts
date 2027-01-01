@@ -60,8 +60,7 @@ describe("10x10 world map generator", () => {
       "fisher",
       "banker",
       "potter",
-      "guard",
-      "mage_trainer"
+      "guard"
     ];
     for (const kind of friendlyKinds) {
       assert.ok(
@@ -69,6 +68,11 @@ describe("10x10 world map generator", () => {
         `Starter Town should spawn ${kind}`
       );
     }
+    const market = generateWorldChunk(3, 1, 2032);
+    assert.ok(
+      market.npcs.some((n) => n.kind === "mage_trainer"),
+      "Arcane Emporium chunk (3, 1) should spawn Mage Alaric"
+    );
   });
 
   it("generates all 100 chunks without invalid coordinates", () => {
@@ -255,5 +259,59 @@ describe("10x10 world map generator", () => {
     const portObjects = generateWorldChunk(6, 2, 2032).objects;
     assert.ok(portObjects.some((o) => o.kind === "crate"), "missing port crates");
     assert.ok(portObjects.some((o) => o.kind === "barrel"), "missing port barrels");
+  });
+
+  it("provides working stairs down and back up for both banks and their basements", () => {
+    const starterChunk = generateWorldChunk(7, 8, 2032);
+    const starterDown = starterChunk.objects.find((o) => o.kind === "stairs_down" && o.x === 307 && o.z === 331);
+    const starterUp = starterChunk.objects.find((o) => o.kind === "stairs_up" && o.x === 312 && o.z === 327);
+    assert.ok(starterDown, "Starter Town Bank Hall should have stairs_down at (307, 331)");
+    assert.ok(starterUp, "Starter Town Bank Vault Basement should have stairs_up at (312, 327)");
+
+    const grandBankChunk = generateWorldChunk(4, 1, 2032);
+    const grandDown = grandBankChunk.objects.find((o) => o.kind === "stairs_down" && o.x === 184 && o.z === 54);
+    const grandUp = grandBankChunk.objects.find((o) => o.kind === "stairs_up" && o.x === 163 && o.z === 47);
+    assert.ok(grandDown, "Capital City Grand Bank should have stairs_down at (184, 54)");
+    assert.ok(grandUp, "Grand Bank Vault Basement should have stairs_up at (163, 47)");
+
+    // Verify end-to-end round-trip teleportation for both banks.
+    const sim = new GameSimulation(2032, true);
+    const verifyRoundTrip = (
+      label: string,
+      downX: number,
+      downZ: number,
+      upX: number,
+      upZ: number,
+      startX: number,
+      startZ: number
+    ) => {
+      const save = sim.exportSave();
+      save.playerX = startX;
+      save.playerZ = startZ;
+      sim.enqueueCommand({ type: "load_save", save });
+
+      const downObj = sim.getSnapshot().objects.find((o) => o.kind === "stairs_down" && o.x === downX && o.z === downZ);
+      assert.ok(downObj, `${label}: stairs_down should be reachable`);
+      sim.enqueueCommand({ type: "interact_object", objectId: downObj.id });
+      sim.stepTick();
+      const inBasement = sim.getSnapshot().player;
+      assert.ok(
+        Math.abs(inBasement.x - upX) + Math.abs(inBasement.z - upZ) <= 2,
+        `${label}: player should arrive adjacent to stairs_up (${upX}, ${upZ}), got (${inBasement.x}, ${inBasement.z})`
+      );
+
+      const upObj = sim.getSnapshot().objects.find((o) => o.kind === "stairs_up" && o.x === upX && o.z === upZ);
+      assert.ok(upObj, `${label}: stairs_up should exist in basement`);
+      sim.enqueueCommand({ type: "interact_object", objectId: upObj.id });
+      sim.stepTick();
+      const backUp = sim.getSnapshot().player;
+      assert.ok(
+        Math.abs(backUp.x - downX) + Math.abs(backUp.z - downZ) <= 2,
+        `${label}: player should return adjacent to stairs_down (${downX}, ${downZ}), got (${backUp.x}, ${backUp.z})`
+      );
+    };
+
+    verifyRoundTrip("Starter Town Bank", 307, 331, 312, 327, 306, 331);
+    verifyRoundTrip("Capital City Grand Bank", 184, 54, 163, 47, 183, 54);
   });
 });

@@ -573,16 +573,16 @@ describe("GameSimulation persistence & reset", () => {
     assert.equal(tick3.get("p-1")!.snapshot.otherPlayers?.length, 0);
   });
 
-  it("keeps Magic locked until trained by Mage Alaric and supports mana + elemental casting", () => {
+  it("starts with Magic unlocked, grants starter runes from Mage Alaric once, and supports elemental casting", () => {
     const sim = new GameSimulation(2032);
-    assert.equal(sim.getSnapshot().player.magicUnlocked, false);
+    assert.equal(sim.getSnapshot().player.magicUnlocked, true);
+    assert.equal(sim.getSnapshot().player.toolBelt.rune_pouch?.itemId, "rune_pouch");
+    assert.equal(sim.getSnapshot().player.runePouch.air_rune, 10);
+    assert.equal(sim.getSnapshot().player.runePouch.water_rune, 10);
+    assert.equal(sim.getSnapshot().player.runePouch.earth_rune, 10);
+    assert.equal(sim.getSnapshot().player.runePouch.fire_rune, 10);
 
-    // Selecting a spell before training should be rejected.
-    sim.enqueueCommand({ type: "select_spell", spellId: "wind_strike" });
-    advanceTicks(sim, 1);
-    assert.equal(sim.getSnapshot().player.selectedSpell, null);
-
-    // Move next to Mage Alaric and interact to unlock Magic.
+    // Move next to Mage Alaric and interact to claim the one-time starter rune pack.
     const trainer = sim.world.npcs.find((n) => n.kind === "mage_trainer")!;
     const internal = sim as unknown as {
       player: { x: number; z: number; prevX: number; prevZ: number };
@@ -596,13 +596,14 @@ describe("GameSimulation persistence & reset", () => {
 
     let snap = sim.getSnapshot();
     assert.equal(snap.player.magicUnlocked, true);
+    assert.equal(snap.player.claimedMagePack, true);
     assert.equal(snap.player.currentMana, 11);
     assert.equal(snap.player.toolBelt.rune_pouch?.itemId, "rune_pouch");
     assert.ok(snap.player.inventory.some((s) => s?.itemId === "wooden_staff"));
-    assert.equal(snap.player.runePouch.air_rune, 20);
-    assert.equal(snap.player.runePouch.water_rune, 20);
-    assert.equal(snap.player.runePouch.earth_rune, 15);
-    assert.equal(snap.player.runePouch.fire_rune, 15);
+    assert.equal(snap.player.runePouch.air_rune, 30);
+    assert.equal(snap.player.runePouch.water_rune, 30);
+    assert.equal(snap.player.runePouch.earth_rune, 25);
+    assert.equal(snap.player.runePouch.fire_rune, 25);
 
     // Withdraw water runes to bag and store them back into the rune pouch.
     sim.enqueueCommand({ type: "withdraw_rune", runeId: "water_rune" });
@@ -611,11 +612,11 @@ describe("GameSimulation persistence & reset", () => {
     assert.equal(snap.player.runePouch.water_rune, 0);
     const waterIdx = snap.player.inventory.findIndex((s) => s?.itemId === "water_rune");
     assert.ok(waterIdx >= 0);
-    assert.equal(snap.player.inventory[waterIdx]?.quantity, 20);
+    assert.equal(snap.player.inventory[waterIdx]?.quantity, 30);
     sim.enqueueCommand({ type: "store_rune", slotIndex: waterIdx });
     advanceTicks(sim, 1);
     snap = sim.getSnapshot();
-    assert.equal(snap.player.runePouch.water_rune, 20);
+    assert.equal(snap.player.runePouch.water_rune, 30);
     assert.equal(snap.player.inventory[waterIdx], null);
 
     // Select Wind Strike and verify it can autocast.

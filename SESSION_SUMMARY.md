@@ -4,8 +4,8 @@
 > **Repository**: `https://github.com/jmbui/medieval_adventure`  
 > **Stack**: TypeScript + Vite 6 + Three.js + zero-dependency Node.js RFC 6455 WebSocket server  
 > **Default World Seed**: `2032` (`10 × 10` chunks, `400 × 400` tiles, `3 × 3` streamed)  
-> **Run Tests**: `npm test` (`80` tests, `21` suites passing)  
-> **Build & Type Check**: `npm run build` (`tsc --noEmit && vite build` — `0` errors, `817.02 kB` JS)
+> **Run Tests**: `npm test` (`96` tests, `25` suites passing)  
+> **Build & Type Check**: `npm run build` (`tsc --noEmit && vite build` — `0` errors, `851.24 kB` JS)
 
 ---
 
@@ -17,9 +17,9 @@
 | **Simulation** | `src/sim/` | Authoritative `600 ms` tick loop (`GameSimulation`), `10 × 10` world map (`worldMap.ts`), and `3 × 3` lazy chunk streaming (`worldStream.ts`). |
 | **Transport** | `src/transport/` | `IGameTransport` with `LocalTransport(seed, openWorld)` (default solo/offline) and `WebSocketTransport(url, name)` (when `?server=` or `VITE_WS_URL` is set). |
 | **Server** | `server/` | Zero-dependency Node.js RFC 6455 WebSocket server (`index.ts`), single shared authoritative `GameSimulation`, atomic JSON player persistence (`store.ts`), and `scrypt` username/password auth + sessions (`auth.ts`, guest play, duplicate-login rejection). |
-| **Client** | `src/client/` | Three.js renderer (material pooling, ACES tone mapping, thin auto-connecting walls, per-tile oak/flagstone floors, multi-story facades & castle turrets, Phases A–D procedural animations & FX trails, remote player rigs & nameplates), circular 2D minimap, login/guest modal & logout overlay, 6-tab HUD with chat bar, reusable Shop UI, and `localStorage` persistence. |
+| **Client** | `src/client/` | Three.js renderer (material pooling, ACES tone mapping, thin auto-connecting walls, per-tile oak/flagstone floors, multi-story facades & castle turrets, Phases A–D procedural animations & FX trails, overhead quest-giver markers, remote player rigs & nameplates), circular 2D minimap with online count badge, login/guest modal & logout overlay, 7-tab HUD with channel-filtered chat bar, NPC dialogue popup, reusable Shop UI, Player-to-Player Trade UI, and `localStorage` persistence. |
 | **Deployment** | `.github/workflows/deploy.yml` | Automated GitHub Pages CI/CD (`base: "./"` in `vite.config.ts`). Runs `npm ci` → `npm test` → `npm run build` → deploys `dist/` on every push to `main`. |
-| **Tests** | `tests/` | Zero-dependency `node:test` + `node:assert/strict` suites (`80` passing tests across `21` suites). |
+| **Tests** | `tests/` | Zero-dependency `node:test` + `node:assert/strict` suites (`96` passing tests across `25` suites). |
 
 ### Multiplayer Connection Flow
 - **Solo (default)**: Open `https://jmbui.github.io/medieval_adventure/` (`localStorage` saves).
@@ -71,16 +71,14 @@
 
 ---
 
-## 3. Phase 3 Complete — Next Steps
-Phase 3 (**Shared Multiplayer, Auth, World Polish, Castle Rework & Animations**) is complete:
-- **Shared Authoritative World & Persistence**: Single shared `GameSimulation` in `server/index.ts`, `PlayerStore` (`data/players.json`, atomic temp-file writes), auto-save every 20 ticks + logout/shutdown.
-- **Auth & Sessions**: `AuthStore` (`data/accounts.json`, `crypto.scryptSync` + `timingSafeEqual`, 7-day tokens, rate limiting), duplicate-login rejection (`409` / `auth_error`), guest play option, login modal (`src/client/auth.ts`), and **Log Out** flow (removed `reset_player`).
-- **Jewelry Enchantment & Dialogue Hooks**: Added `enchant_sapphire` (`amulet_of_magic`), `enchant_emerald` (`amulet_of_defence`), and `enchant_ruby` (`amulet_of_strength`); added quest-hook dialogue for **King Aldric**, **Captain Corvus**, **Barkeep Maren**, **Archmage Vaelen**, and **Archivist Elara**.
-- **World & Building Polish**: Flat uniform elevation for towns/cities/castle/port quay; thin auto-connecting walls; per-tile oak/flagstone interior floors; **2-story** facades (both Banks, Tavern, Arcane Emporium, Harbor Warehouse) and **3-story crenellated King's Castle** with corner turrets; **Bank Vault Basements** in both banks; props (`rail_track`, `mine_cart`, `hay_bale`, `crate`, `barrel`, `market_stall`, `range`, `cupboard`, `shelf`, `bookshelf`, `chair`, `throne`, `dining_table`, `armor_stand`, `carpet`, `stairs_up`/`stairs_down`).
-- **Grand Two-Floor King's Castle**: Floor 1 features the **Royal Library** (**Archivist Elara**), Great Hall continuous banquet table w/ chairs, compact **Royal Kitchen** (twin ranges, cupboards, shelves, prep tables), Knight's Armor Hall, and royal carpet; Floor 2 houses the formal **Royal Throne**, **King Aldric**, and guards.
-- **Procedural Animations (Phases A–D)**: Articulated leg/arm pivots with damped walk/idle blending (local & remote players), walk-end slide fix, Magic invocation & station poses, hit recoil, NPC death collapse, weapon/tool swing arc trail, and Magic cast glow ring.
+## 3. Phase 4 Progress (In Progress)
+- **Playable Quest System (`src/shared/quests.ts`)**: All `7` quests spanning Starter Town (**The Campfire Feast**, **Forging Bronze**), Royal Port (**Royal Port Charter**), Capital City (**Awakening the Amulet**, **Echoes of Mithril**), and King's Castle (**The Missing Grimoire**, **Crown's Bounty**), with enforced `minSkills`, `recommendedCombat`, guaranteed `royal_grimoire` drop from Dark wizards, progressive **Quests** tab (difficulty in parentheses; details hidden until started; objectives & reward cleared on completion), and bobbing overhead `!` / `?` quest-giver markers in `src/client/renderer.ts`.
+- **Interactive NPC Dialogue Window**: Centered medieval dialogue popup with player response buttons (`Accept Quest`, `Not right now`, `Complete Quest`, `Browse shop`, `Tell me more`, `Goodbye`) wired via `dialogue_choice` / `close_dialogue` commands.
+- **Magic Rework**: Magic now starts **unlocked** with `10` of each elemental rune inside the attached Rune Pouch; **Mage Alaric** moved from Starter Town to the **Capital City Arcane Emporium** (`cx: 3, cz: 1`) and grants a one-time bundle (`20/20/15/15` runes + `wooden_staff`) guarded by `claimedMagePack`.
+- **Bank Vault Basement Stairs Fix**: Removed stray `town_wall` tiles blocking `stairs_up` in both **Starter Town Bank Vault Basement** (`312, 327`) and **Grand Bank Vault Basement** (`163, 47`), added flat stone flooring to the Starter Town basement, and added an end-to-end round-trip regression test.
+- **Multiplayer Social Features**: Added `src/shared/social.ts` (`/who`, `/w`, `/whisper`, `/msg`, `/tell` with quoted multi-word names), private server events, clickable `X online` badge on the minimap, and **All | Game | Chat** log channel filter pills with unread counter (`channel?: "game" | "chat"`).
+- **Player-to-Player Trading**: Implemented authoritative two-party trading on the shared WebSocket server (`/trade <name>`, `trade_request`, `trade_add_item`, `trade_remove_item`, `trade_set_coins`, `trade_accept`, `trade_cancel`), anti-scam acceptance reset on edits, atomic item/coin verification & bag-space swap, disconnect cleanup, and centered `.hud-trade` window (`z-index: 46`).
+- **HUD Polish**: Updated the **Cooking** skill icon to a cast-iron pot with steam over crossed logs and flames.
 
-### Recommended Next Steps (Phase 4)
-1. **Playable Quest System**: Turn dialogue hooks from **Archivist Elara**, **King Aldric**, and **Captain Corvus** into tracked quests with rewards.
-2. **Multiplayer Social Features**: Direct whisper/PMs, online player count indicator, and optional player-to-player trading.
-3. **Production Server Deployment**: Configure `ALLOWED_ORIGIN=https://jmbui.github.io` with TLS (`wss://`) and automated backups for `data/accounts.json` and `data/players.json`.
+### Remaining Phase 4 Items
+1. **Production Server Deployment**: Configure `ALLOWED_ORIGIN=https://jmbui.github.io` with TLS (`wss://`) and automated backups for `data/accounts.json` and `data/players.json`.

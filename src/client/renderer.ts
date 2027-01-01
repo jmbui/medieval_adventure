@@ -2,6 +2,11 @@ import * as THREE from "three";
 import { ITEM_DEFS, TICK_MS, WORLD_OBJECT_DEFS } from "../shared/data.ts";
 import { SPELL_BY_ID } from "../shared/magic.ts";
 import { NPC_DEFS } from "../shared/npcs.ts";
+import {
+  areQuestObjectivesComplete,
+  getMissingQuestRequirements,
+  getQuestsForNpc
+} from "../shared/quests.ts";
 import type { ClientCommand } from "../shared/protocol.ts";
 import type {
   BuildingRoof,
@@ -99,6 +104,11 @@ export class GameRenderer {
   private readonly lastSeenNpcHitTicks = new Map<number, number>();
   private readonly npcVisuals = new Map<number, THREE.Group>();
   private readonly npcHpBars = new Map<number, { barGroup: THREE.Group; fill: THREE.Mesh }>();
+  private readonly npcQuestMarkers = new Map<number, THREE.Sprite>();
+  private questMarkerMats: Record<
+    "available" | "in_progress" | "ready",
+    THREE.SpriteMaterial
+  > | null = null;
   private readonly npcHitMeshes: THREE.Mesh[] = [];
   private readonly remotePlayerGroup = new THREE.Group();
   private readonly remotePlayerVisuals = new Map<string, THREE.Group>();
@@ -307,6 +317,83 @@ export class GameRenderer {
     return mesh;
   }
 
+  private getQuestMarkerMaterial(
+    state: "available" | "in_progress" | "ready"
+  ): THREE.SpriteMaterial {
+    if (!this.questMarkerMats) {
+      const makeMat = (symbol: string, fill: string): THREE.SpriteMaterial => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext("2d")!;
+        ctx.font = "bold 52px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = "#1b1208";
+        ctx.strokeText(symbol, 32, 34);
+        ctx.fillStyle = fill;
+        ctx.fillText(symbol, 32, 34);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        return new THREE.SpriteMaterial({
+          map: tex,
+          transparent: true,
+          depthTest: false
+        });
+      };
+      this.questMarkerMats = {
+        available: makeMat("!", "#ffd447"),
+        in_progress: makeMat("?", "#c8cdd4"),
+        ready: makeMat("?", "#ffd447")
+      };
+    }
+    return this.questMarkerMats[state];
+  }
+
+  private updateNpcQuestMarker(npc: NpcState, visual: THREE.Group, now: number): void {
+    const quests = getQuestsForNpc(npc.kind);
+    if (quests.length === 0 || !this.latestSnapshot) {
+      return;
+    }
+    const p = this.latestSnapshot.player;
+    let markerState: "available" | "in_progress" | "ready" | null = null;
+
+    for (const def of quests) {
+      const qState = p.quests[def.id];
+      if (!qState || qState.status === "not_started") {
+        if (def.requiresMagicUnlocked && !p.magicUnlocked) continue;
+        if (getMissingQuestRequirements(def, p.skills).length > 0) continue;
+        markerState = "available";
+        break;
+      }
+      if (qState.status === "in_progress") {
+        const ready = areQuestObjectivesComplete(def, qState, (itemId) =>
+          p.inventory.reduce((sum, s) => (s && s.itemId === itemId ? sum + s.quantity : sum), 0)
+        );
+        markerState = ready ? "ready" : "in_progress";
+        if (ready) break;
+      }
+    }
+
+    let sprite = this.npcQuestMarkers.get(npc.id);
+    if (!markerState) {
+      if (sprite) sprite.visible = false;
+      return;
+    }
+    if (!sprite) {
+      sprite = new THREE.Sprite(this.getQuestMarkerMaterial(markerState));
+      sprite.scale.set(0.56, 0.56, 1);
+      sprite.renderOrder = 10;
+      visual.add(sprite);
+      this.npcQuestMarkers.set(npc.id, sprite);
+    } else {
+      sprite.material = this.getQuestMarkerMaterial(markerState);
+    }
+    sprite.visible = true;
+    sprite.position.set(0, 2.25 + Math.sin(now * 0.0045 + npc.id) * 0.08, 0);
+  }
+
   private clearWorld(): void {
     this.worldGroup.clear();
     this.tileMeshes.length = 0;
@@ -314,6 +401,7 @@ export class GameRenderer {
     this.objectVisuals.clear();
     this.npcVisuals.clear();
     this.npcHpBars.clear();
+    this.npcQuestMarkers.clear();
     this.npcHitMeshes.length = 0;
     this.buildingRoofVisuals.length = 0;
     this.windmillRotors.length = 0;
@@ -4142,6 +4230,8 @@ export class GameRenderer {
         const nBob = moving ? Math.abs(Math.sin(now * 0.015 + npc.id)) * 0.065 : 0;
         visual.position.set(nx, nElev + nBob, nz);
         visual.rotation.y = npc.facingAngle;
+
+        this.updateNpcQuestMarker(npc, visual, now);
 
         // Track hit recoil when the NPC takes damage.
         let hitState = this.npcHitAnim.get(npc.id);

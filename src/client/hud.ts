@@ -18,6 +18,7 @@ import { EQUIPMENT_SLOTS, METAL_TIERS, WOOD_TIERS } from "../shared/equipment.ts
 import { getArrowAssemblyInfo, WOODCRAFT_RECIPES } from "../shared/fletching.ts";
 import { computeMaxMana, SPELL_DEFS, STAFF_INFINITE_RUNES } from "../shared/magic.ts";
 import { getBoneDef, PRAYER_DEFS } from "../shared/prayer.ts";
+import { QUEST_DEFS, QUEST_IDS, getQuestState } from "../shared/quests.ts";
 import { getItemSellValue, SHOPS } from "../shared/shops.ts";
 import type { ClientCommand, GameEvent } from "../shared/protocol.ts";
 import {
@@ -44,7 +45,7 @@ export interface HudCallbacks {
   readonly onLogout: () => void;
 }
 
-type SidebarTab = "inventory" | "equipment" | "tools" | "spells" | "skills" | "settings";
+type SidebarTab = "inventory" | "equipment" | "tools" | "spells" | "skills" | "quests" | "settings";
 
 const SKILL_META: readonly { readonly id: SkillId; readonly label: string }[] = [
   { id: "attack", label: "Attack" },
@@ -128,8 +129,14 @@ const SKILL_ICONS: Record<SkillId, string> = {
     <circle cx="8" cy="11.2" r="1.2" fill="#10212b"/>
   </svg>`,
   cooking: `<svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M12 3.8 C14.5 7.2 18 9.2 18 13.6 C18 17.2 15.3 19.6 12 19.6 C8.7 19.6 6 17.2 6 13.6 C6 10.6 7.8 8.8 9.2 7.2 C9.2 9.2 10.6 9.8 10.6 9.8 C10.6 7.4 11.2 5.4 12 3.8 Z" fill="#e87f35" stroke="#361c0a" stroke-width="1.1" stroke-linejoin="round"/>
-    <path d="M12 11.2 C13.6 13 14.6 14.2 14.6 15.8 C14.6 17.4 13.4 18.4 12 18.4 C10.6 18.4 9.4 17.4 9.4 15.8 C9.4 14.2 10.6 13 12 11.2 Z" fill="#ffd166"/>
+    <path d="M6.2 17.8 L17.8 20.6 M17.8 17.8 L6.2 20.6" stroke="#7d4f28" stroke-width="2" stroke-linecap="round"/>
+    <path d="M9.6 18.8 C9.6 16.8 11 15.2 12 14 C13 15.2 14.4 16.8 14.4 18.8 C14.4 20 13.3 20.6 12 20.6 C10.7 20.6 9.6 20 9.6 18.8 Z" fill="#f06f2b"/>
+    <path d="M10.9 18.9 C10.9 17.7 11.5 16.9 12 16.2 C12.5 16.9 13.1 17.7 13.1 18.9 C13.1 19.6 12.6 20 12 20 C11.4 20 10.9 19.6 10.9 18.9 Z" fill="#ffd166"/>
+    <path d="M6.4 9 H17.6 V12.4 C17.6 15.2 15.2 16.8 12 16.8 C8.8 16.8 6.4 15.2 6.4 12.4 Z" fill="#464b54" stroke="#181b20" stroke-width="1.2" stroke-linejoin="round"/>
+    <ellipse cx="12" cy="9" rx="5.6" ry="1.6" fill="#636a76" stroke="#181b20" stroke-width="1.1"/>
+    <path d="M9.4 6.8 C9 5.6 9.6 4.8 9.2 3.8 M12 6.6 C11.6 5.2 12.4 4.4 12 3.2 M14.6 6.8 C14.2 5.6 14.8 4.8 14.4 3.8" fill="none" stroke="#d9d2c5" stroke-width="1.1" stroke-linecap="round" opacity="0.85"/>
+    <line x1="5" y1="10.2" x2="6.6" y2="10.2" stroke="#181b20" stroke-width="1.5" stroke-linecap="round"/>
+    <line x1="17.4" y1="10.2" x2="19" y2="10.2" stroke="#181b20" stroke-width="1.5" stroke-linecap="round"/>
   </svg>`,
   prayer: `<svg viewBox="0 0 24 24" aria-hidden="true">
     <polygon points="12,3.5 14.6,9.4 20.5,12 14.6,14.6 12,20.5 9.4,14.6 3.5,12 9.4,9.4" fill="#6dc7f2" stroke="#183242" stroke-width="1.2" stroke-linejoin="round"/>
@@ -174,7 +181,7 @@ const TOOL_BELT_META: Record<ToolBeltSlot, { readonly label: string; readonly hi
   tinderbox: { label: "Tinderbox", hint: "Firemaking" },
   chisel: { label: "Chisel", hint: "Gems / Amulets" },
   needle: { label: "Needle", hint: "Leather Crafting" },
-  rune_pouch: { label: "Rune Pouch", hint: "Speak to Mage Alaric" },
+  rune_pouch: { label: "Rune Pouch", hint: "Stores elemental runes" },
   coin_pouch: { label: "Coin Pouch", hint: "Stores coins" }
 };
 
@@ -184,6 +191,7 @@ const TAB_ICONS: Record<SidebarTab, string> = {
   tools: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M14.7 3.3a3.6 3.6 0 0 0-4.4 4.7L3.8 14.5a1.7 1.7 0 0 0 2.4 2.4l6.5-6.5a3.6 3.6 0 0 0 4.7-4.4l-2.1 2.1-2-2 2.1-2.1z" fill="currentColor"/></svg>`,
   spells: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 L12.2 7.8 L18 10 L12.2 12.2 L10 18 L7.8 12.2 L2 10 L7.8 7.8 Z" fill="currentColor"/></svg>`,
   skills: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="10" width="3.5" height="7" rx="0.8" fill="currentColor"/><rect x="8.25" y="4" width="3.5" height="13" rx="0.8" fill="currentColor"/><rect x="13.5" y="7" width="3.5" height="10" rx="0.8" fill="currentColor"/></svg>`,
+  quests: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h8.5a2 2 0 0 1 2 2v9.5a1.5 1.5 0 0 1-1.5 1.5H6.5A2.5 2.5 0 0 1 4 14V4.5a1 1 0 0 1 1-1zm1.5 3v1.4h6.5V6.5H6.5zm0 3v1.4h6.5V9.5H6.5zm0 3v1.4h4.2v-1.4H6.5z" fill="currentColor"/></svg>`,
   settings: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.2 2.2l.4 1.9c.5.1.9.3 1.3.6l1.7-.9 1.6 2.7-1.4 1.3c.1.4.1.9 0 1.4l1.4 1.3-1.6 2.7-1.7-.9c-.4.3-.8.5-1.3.6l-.4 1.9H8.8l-.4-1.9c-.5-.1-.9-.3-1.3-.6l-1.7.9-1.6-2.7 1.4-1.3c-.1-.5-.1-1 0-1.4L3.8 6.5l1.6-2.7 1.7.9c.4-.3.8-.5 1.3-.6l.4-1.9h2.4zM10 7.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z" fill="currentColor"/></svg>`
 };
 
@@ -216,8 +224,17 @@ export class GameHud {
   private readonly stationPanelEl: HTMLElement;
   private readonly stationTitleEl: HTMLElement;
   private readonly stationBodyEl: HTMLElement;
+  private readonly dialoguePanelEl: HTMLElement;
+  private readonly dialogueSpeakerEl: HTMLElement;
+  private readonly dialogueTextEl: HTMLElement;
+  private readonly dialogueOptionsEl: HTMLElement;
+  private readonly tradePanelEl: HTMLElement;
+  private readonly tradeTitleEl: HTMLElement;
+  private readonly tradeBodyEl: HTMLElement;
   private readonly skillsEl: HTMLElement;
   private readonly totalLevelEl: HTMLElement;
+  private readonly questsEl: HTMLElement;
+  private readonly questsMetaEl: HTMLElement;
   private readonly settingsDebugEl: HTMLElement;
   private readonly debugToggleInput: HTMLInputElement;
 
@@ -226,6 +243,9 @@ export class GameHud {
   private selectedFletchWood: WoodMaterial = "pine";
   private selectedArrowMetal: MetalMaterial = "copper";
   private isChatCollapsed = false;
+  private chatFilter: "all" | "game" | "chat" = "all";
+  private chatHistory: GameEvent[] = [];
+  private unreadChatCount = 0;
   private isPrayerPanelOpen = false;
   private showDebugOverlay = false;
   private lastSnapshot: GameSnapshot | null = null;
@@ -260,14 +280,36 @@ export class GameHud {
         <div class="hud-station-body" id="hud-station-body"></div>
       </section>
 
+      <section class="hud-dialogue" id="hud-dialogue" hidden>
+        <div class="hud-dialogue-header">
+          <span class="hud-dialogue-speaker" id="hud-dialogue-speaker">NPC</span>
+          <button class="hud-icon-btn" id="btn-dialogue-close" type="button" title="Close">×</button>
+        </div>
+        <div class="hud-dialogue-text" id="hud-dialogue-text"></div>
+        <div class="hud-dialogue-options" id="hud-dialogue-options"></div>
+      </section>
+
+      <section class="hud-trade" id="hud-trade" hidden>
+        <div class="hud-trade-header">
+          <span class="hud-trade-title" id="hud-trade-title">Trade</span>
+          <button class="hud-icon-btn" id="btn-trade-close" type="button" title="Decline trade">×</button>
+        </div>
+        <div class="hud-trade-body" id="hud-trade-body"></div>
+      </section>
+
       <section class="hud-chat" id="hud-chat">
         <div class="hud-chat-header">
           <span class="hud-chat-title">Game Log</span>
+          <div class="hud-chat-filters" role="tablist" aria-label="Message channel filter">
+            <button class="hud-chat-filter is-active" data-chat-filter="all" type="button">All</button>
+            <button class="hud-chat-filter" data-chat-filter="game" type="button">Game</button>
+            <button class="hud-chat-filter" data-chat-filter="chat" type="button">Chat</button>
+          </div>
           <button class="hud-icon-btn" id="btn-chat-toggle" type="button" title="Collapse / expand chat">−</button>
         </div>
         <div class="hud-chat-log" id="hud-chat-log"></div>
         <form class="hud-chat-form" id="hud-chat-form">
-          <input id="hud-chat-input" type="text" maxlength="140" placeholder="Say something..." autocomplete="off" />
+          <input id="hud-chat-input" type="text" maxlength="140" placeholder="Chat, /w name msg, /trade name, /who" autocomplete="off" />
           <button type="submit">Send</button>
         </form>
       </section>
@@ -293,6 +335,10 @@ export class GameHud {
           <button class="hud-tab" id="tab-skills" type="button" role="tab" aria-selected="false" title="Skills">
             ${TAB_ICONS.skills}
             <span>Skills</span>
+          </button>
+          <button class="hud-tab" id="tab-quests" type="button" role="tab" aria-selected="false" title="Quest Log">
+            ${TAB_ICONS.quests}
+            <span>Quests</span>
           </button>
           <button class="hud-tab" id="tab-settings" type="button" role="tab" aria-selected="false" title="Settings & Controls">
             ${TAB_ICONS.settings}
@@ -342,6 +388,15 @@ export class GameHud {
               <span class="hud-meta" id="hud-total-level">Total 12</span>
             </div>
             <div class="hud-skills" id="hud-skills"></div>
+          </section>
+
+          <section class="hud-pane" id="pane-quests" role="tabpanel" hidden>
+            <div class="hud-pane-header">
+              <span>Quests</span>
+              <span class="hud-meta" id="hud-quests-meta">0 / 7</span>
+            </div>
+            <div class="hud-quests" id="hud-quests"></div>
+            <div class="hud-footnote">Talk to quest givers to start &amp; turn in</div>
           </section>
 
           <section class="hud-pane" id="pane-settings" role="tabpanel" hidden>
@@ -396,8 +451,17 @@ export class GameHud {
     this.stationPanelEl = this.root.querySelector("#hud-station")!;
     this.stationTitleEl = this.root.querySelector("#hud-station-title")!;
     this.stationBodyEl = this.root.querySelector("#hud-station-body")!;
+    this.dialoguePanelEl = this.root.querySelector("#hud-dialogue")!;
+    this.dialogueSpeakerEl = this.root.querySelector("#hud-dialogue-speaker")!;
+    this.dialogueTextEl = this.root.querySelector("#hud-dialogue-text")!;
+    this.dialogueOptionsEl = this.root.querySelector("#hud-dialogue-options")!;
+    this.tradePanelEl = this.root.querySelector("#hud-trade")!;
+    this.tradeTitleEl = this.root.querySelector("#hud-trade-title")!;
+    this.tradeBodyEl = this.root.querySelector("#hud-trade-body")!;
     this.skillsEl = this.root.querySelector("#hud-skills")!;
     this.totalLevelEl = this.root.querySelector("#hud-total-level")!;
+    this.questsEl = this.root.querySelector("#hud-quests")!;
+    this.questsMetaEl = this.root.querySelector("#hud-quests-meta")!;
     this.settingsDebugEl = this.root.querySelector("#hud-settings-debug")!;
     this.debugToggleInput = this.root.querySelector("#toggle-debug")!;
 
@@ -407,6 +471,7 @@ export class GameHud {
       tools: this.root.querySelector("#tab-tools")!,
       spells: this.root.querySelector("#tab-spells")!,
       skills: this.root.querySelector("#tab-skills")!,
+      quests: this.root.querySelector("#tab-quests")!,
       settings: this.root.querySelector("#tab-settings")!
     };
     this.tabPanes = {
@@ -415,6 +480,7 @@ export class GameHud {
       tools: this.root.querySelector("#pane-tools")!,
       spells: this.root.querySelector("#pane-spells")!,
       skills: this.root.querySelector("#pane-skills")!,
+      quests: this.root.querySelector("#pane-quests")!,
       settings: this.root.querySelector("#pane-settings")!
     };
 
@@ -428,6 +494,18 @@ export class GameHud {
       this.chatToggleBtn.textContent = this.isChatCollapsed ? "+" : "−";
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>("[data-chat-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.dataset.chatFilter as "all" | "game" | "chat";
+        this.chatFilter = next;
+        if (next === "all" || next === "chat") {
+          this.unreadChatCount = 0;
+        }
+        this.updateChatFilterButtons();
+        this.renderChatLog();
+      });
+    });
+
     this.debugToggleInput.addEventListener("change", () => {
       this.showDebugOverlay = this.debugToggleInput.checked;
       this.debugPillEl.hidden = !this.showDebugOverlay;
@@ -435,6 +513,14 @@ export class GameHud {
 
     this.root.querySelector("#btn-station-close")!.addEventListener("click", () => {
       this.callbacks.onCommand({ type: "close_station" });
+    });
+
+    this.root.querySelector("#btn-dialogue-close")!.addEventListener("click", () => {
+      this.callbacks.onCommand({ type: "close_dialogue" });
+    });
+
+    this.root.querySelector("#btn-trade-close")!.addEventListener("click", () => {
+      this.callbacks.onCommand({ type: "trade_cancel" });
     });
 
     this.prayerPillEl.addEventListener("click", () => {
@@ -538,18 +624,53 @@ export class GameHud {
     this.hoverEl.textContent = label;
   }
 
-  public appendEvents(events: readonly GameEvent[]): void {
-    for (const evt of events) {
+  private updateChatFilterButtons(): void {
+    this.root.querySelectorAll<HTMLButtonElement>("[data-chat-filter]").forEach((btn) => {
+      const key = btn.dataset.chatFilter as "all" | "game" | "chat";
+      btn.classList.toggle("is-active", key === this.chatFilter);
+      if (key === "chat") {
+        btn.textContent = this.unreadChatCount > 0 ? `Chat (${this.unreadChatCount})` : "Chat";
+        btn.classList.toggle("has-unread", this.unreadChatCount > 0);
+      }
+    });
+  }
+
+  private renderChatLog(): void {
+    this.chatLogEl.innerHTML = "";
+    const filtered =
+      this.chatFilter === "all"
+        ? this.chatHistory
+        : this.chatHistory.filter((evt) => (evt.channel ?? "game") === this.chatFilter);
+
+    for (const evt of filtered) {
       const line = document.createElement("div");
-      line.className = `chat-line chat-${evt.category}`;
+      const channel = evt.channel ?? "game";
+      line.className = `chat-line chat-${evt.category} chat-channel-${channel}`;
       line.textContent = evt.message;
       this.chatLogEl.appendChild(line);
     }
-
-    while (this.chatLogEl.children.length > 60) {
-      this.chatLogEl.removeChild(this.chatLogEl.firstChild!);
-    }
     this.chatLogEl.scrollTop = this.chatLogEl.scrollHeight;
+  }
+
+  public appendEvents(events: readonly GameEvent[]): void {
+    let sawChat = false;
+    for (const evt of events) {
+      this.chatHistory.push(evt);
+      if ((evt.channel ?? "game") === "chat") {
+        sawChat = true;
+        if (this.chatFilter === "game") {
+          this.unreadChatCount += 1;
+        }
+      }
+    }
+
+    if (this.chatHistory.length > 80) {
+      this.chatHistory = this.chatHistory.slice(-80);
+    }
+    if (sawChat && this.chatFilter === "game") {
+      this.updateChatFilterButtons();
+    }
+    this.renderChatLog();
   }
 
   public renderSnapshot(snapshot: GameSnapshot): void {
@@ -574,6 +695,9 @@ export class GameHud {
     if (this.activeTab === "spells") {
       this.renderSpellbookPanel(snapshot);
     }
+    if (this.activeTab === "quests") {
+      this.renderQuestsPanel(snapshot);
+    }
 
     const usedSlots = p.inventory.filter((slot) => slot !== null).length;
     const bagCountEl = this.root.querySelector("#hud-bag-count");
@@ -582,6 +706,8 @@ export class GameHud {
     }
 
     this.renderStationPanel(snapshot);
+    this.renderDialoguePanel(snapshot);
+    this.renderTradePanel(snapshot);
 
     if (this.activeTab === "skills") {
       const totalLevel = SKILL_META.reduce((sum, s) => sum + p.skills[s.id].level, 0);
@@ -931,7 +1057,13 @@ export class GameHud {
           cell.innerHTML = `<span class="inv-icon">${renderItemIconSvg(slot.itemId)}${qtyBadge}</span>`;
 
           cell.addEventListener("click", (evt) => {
-            if (evt.shiftKey) {
+            if (p.activeTrade) {
+              this.callbacks.onCommand({
+                type: "trade_add_item",
+                slotIndex: index,
+                quantity: evt.shiftKey ? 5 : 1
+              });
+            } else if (evt.shiftKey) {
               this.callbacks.onCommand({ type: "drop_item", slotIndex: index });
             } else if (isStorageOpen) {
               this.callbacks.onCommand({
@@ -995,6 +1127,178 @@ export class GameHud {
     return total;
   }
 
+  private renderTradePanel(snapshot: GameSnapshot): void {
+    const trade = snapshot.player.activeTrade;
+    if (!trade) {
+      this.tradePanelEl.hidden = true;
+      return;
+    }
+
+    this.tradePanelEl.hidden = false;
+    this.tradeTitleEl.textContent = `Trading with ${trade.partnerName}`;
+
+    const myItemsHtml =
+      trade.myOffer.length === 0
+        ? `<div class="trade-empty">Click items in your Bag to offer</div>`
+        : trade.myOffer
+            .map((entry) => {
+              const name = ITEM_DEFS[entry.itemId]?.name ?? entry.itemId;
+              return `<button class="trade-item" data-remove-item="${entry.itemId}" type="button" title="Click to remove">${name} ×${entry.quantity}</button>`;
+            })
+            .join("");
+
+    const theirItemsHtml =
+      trade.theirOffer.length === 0
+        ? `<div class="trade-empty">Nothing offered yet</div>`
+        : trade.theirOffer
+            .map((entry) => {
+              const name = ITEM_DEFS[entry.itemId]?.name ?? entry.itemId;
+              return `<div class="trade-item is-readonly">${name} ×${entry.quantity}</div>`;
+            })
+            .join("");
+
+    this.tradeBodyEl.innerHTML = `
+      <div class="trade-cols">
+        <div class="trade-col">
+          <div class="trade-col-head">Your Offer ${trade.myAccepted ? '<span class="trade-acc">✓</span>' : ""}</div>
+          <div class="trade-list">${myItemsHtml}</div>
+          <form class="trade-coins-form" id="trade-coins-form">
+            <label>Coins:</label>
+            <input id="trade-coins-input" type="number" min="0" max="${snapshot.player.coins}" value="${trade.myCoins}" />
+            <button type="submit">Set</button>
+          </form>
+        </div>
+        <div class="trade-col">
+          <div class="trade-col-head">${trade.partnerName} ${trade.theirAccepted ? '<span class="trade-acc">✓</span>' : ""}</div>
+          <div class="trade-list">${theirItemsHtml}</div>
+          <div class="trade-their-coins">Coins: <strong>${trade.theirCoins.toLocaleString()} gp</strong></div>
+        </div>
+      </div>
+      <div class="trade-actions">
+        <button class="trade-btn-accept" id="btn-trade-accept" type="button">${trade.myAccepted ? "Waiting for partner..." : "Accept Trade"}</button>
+        <button class="trade-btn-cancel" id="btn-trade-cancel" type="button">Decline</button>
+      </div>
+    `;
+
+    this.tradeBodyEl.querySelectorAll<HTMLButtonElement>("[data-remove-item]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const itemId = btn.dataset.removeItem as ItemId;
+        this.callbacks.onCommand({ type: "trade_remove_item", itemId });
+      });
+    });
+
+    const form = this.tradeBodyEl.querySelector("#trade-coins-form") as HTMLFormElement | null;
+    const input = this.tradeBodyEl.querySelector("#trade-coins-input") as HTMLInputElement | null;
+    form?.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      const amount = Number(input?.value ?? 0);
+      this.callbacks.onCommand({ type: "trade_set_coins", amount });
+    });
+
+    this.tradeBodyEl.querySelector("#btn-trade-accept")?.addEventListener("click", () => {
+      this.callbacks.onCommand({ type: "trade_accept" });
+    });
+    this.tradeBodyEl.querySelector("#btn-trade-cancel")?.addEventListener("click", () => {
+      this.callbacks.onCommand({ type: "trade_cancel" });
+    });
+  }
+
+  private renderDialoguePanel(snapshot: GameSnapshot): void {
+    const dlg = snapshot.player.activeDialogue;
+    if (!dlg) {
+      this.dialoguePanelEl.hidden = true;
+      return;
+    }
+
+    this.dialoguePanelEl.hidden = false;
+    this.dialogueSpeakerEl.textContent = dlg.speakerName;
+    this.dialogueTextEl.textContent = dlg.text;
+    this.dialogueOptionsEl.innerHTML = "";
+
+    for (const opt of dlg.options) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        opt.action === "accept_quest" || opt.action === "complete_quest"
+          ? "hud-dialogue-btn is-primary"
+          : "hud-dialogue-btn";
+      btn.textContent = opt.label;
+      btn.addEventListener("click", () => {
+        this.callbacks.onCommand({ type: "dialogue_choice", optionId: opt.id });
+      });
+      this.dialogueOptionsEl.appendChild(btn);
+    }
+  }
+
+  private renderQuestsPanel(snapshot: GameSnapshot): void {
+    const p = snapshot.player;
+    let completedCount = 0;
+    const countBagItem = (itemId: ItemId): number =>
+      p.inventory.reduce((sum, s) => (s && s.itemId === itemId ? sum + s.quantity : sum), 0);
+
+    this.questsEl.innerHTML = "";
+    for (const id of QUEST_IDS) {
+      const def = QUEST_DEFS[id];
+      const state = getQuestState(p.quests, id);
+      if (state.status === "completed") {
+        completedCount += 1;
+      }
+
+      const card = document.createElement("div");
+      card.className = `quest-card quest-${state.status}`;
+
+      const statusLabel =
+        state.status === "completed"
+          ? "Complete"
+          : state.status === "in_progress"
+            ? "Active"
+            : "Not Started";
+
+      const titleHtml = `${def.name} <span class="quest-diff">(${def.difficulty})</span>`;
+      if (state.status === "not_started") {
+        card.innerHTML = `
+          <div class="quest-header">
+            <span class="quest-title">${titleHtml}</span>
+            <span class="quest-badge">${statusLabel}</span>
+          </div>
+          <div class="quest-meta">Not started yet.</div>
+        `;
+      } else if (state.status === "completed") {
+        card.innerHTML = `
+          <div class="quest-header">
+            <span class="quest-title">${titleHtml}</span>
+            <span class="quest-badge">${statusLabel}</span>
+          </div>
+          <div class="quest-meta">${def.giverName} &bull; ${def.region}</div>
+        `;
+      } else {
+        const objectivesHtml = def.objectives
+          .map((obj) => {
+            const current =
+              obj.kind === "deliver" && obj.itemId
+                ? Math.min(obj.target, countBagItem(obj.itemId))
+                : Math.min(obj.target, state.progress[obj.id] ?? 0);
+            const doneClass = current >= obj.target ? " is-done" : "";
+            return `<div class="quest-obj${doneClass}">${obj.label} <span>${current}/${obj.target}</span></div>`;
+          })
+          .join("");
+
+        card.innerHTML = `
+          <div class="quest-header">
+            <span class="quest-title">${titleHtml}</span>
+            <span class="quest-badge">${statusLabel}</span>
+          </div>
+          <div class="quest-meta">${def.giverName} &bull; ${def.region}</div>
+          <div class="quest-objectives">${objectivesHtml}</div>
+          <div class="quest-reward">Reward: ${def.rewardSummary}</div>
+        `;
+      }
+      this.questsEl.appendChild(card);
+    }
+
+    this.questsMetaEl.textContent = `${completedCount} / ${QUEST_IDS.length}`;
+  }
+
   private renderSpellbookPanel(snapshot: GameSnapshot): void {
     const p = snapshot.player;
     this.spellbookBodyEl.innerHTML = "";
@@ -1004,7 +1308,7 @@ export class GameHud {
       locked.className = "spellbook-locked";
       locked.innerHTML = `
         <strong>Magic Locked</strong>
-        <p>Speak with <em>Mage Alaric</em> near the courtyard Altar to learn Magic and receive your starter staff &amp; runes.</p>
+        <p>Speak with <em>Mage Alaric</em> at the Arcane Emporium in Capital City to receive a starter staff &amp; runes.</p>
       `;
       this.spellbookBodyEl.appendChild(locked);
       return;

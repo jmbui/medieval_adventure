@@ -37,7 +37,16 @@ import {
 import { NPC_DEFS } from "../shared/npcs.ts";
 import { findNearestAdjacentTile, findPath } from "../shared/pathfinding.ts";
 import { getBoneDef, getPrayerDef } from "../shared/prayer.ts";
+import {
+  QUEST_DEFS,
+  QUEST_IDS,
+  areQuestObjectivesComplete,
+  getMissingQuestRequirements,
+  getQuestsForNpc,
+  isBronzeForgedItem
+} from "../shared/quests.ts";
 import { getItemSellValue, SHOPS } from "../shared/shops.ts";
+import { parseChatCommand } from "../shared/social.ts";
 import type { ClientCommand, GameEvent, TickPayload } from "../shared/protocol.ts";
 import {
   FORGING_RECIPES,
@@ -46,14 +55,19 @@ import {
   SMELTING_RECIPES
 } from "../shared/smithing.ts";
 import type {
+  ActiveTradeState,
+  DialogueOption,
   EquipmentSlot,
   FireState,
   GameSnapshot,
   GroundItemState,
   InventorySlot,
   ItemId,
+  NpcKind,
   NpcState,
   PlayerState,
+  QuestId,
+  QuestProgressState,
   RemotePlayerSnapshot,
   RuneItemId,
   SavedGameState,
@@ -124,6 +138,20 @@ export class GameSimulation {
   private spellCasts: SpellCastState[] = [];
   private nextSpellCastId = 1;
   private readonly sharedPlayers = new Map<string, PlayerRuntime>();
+  private readonly activeTrades = new Map<
+    string,
+    {
+      aId: string;
+      bId: string;
+      aOffer: Map<ItemId, number>;
+      bOffer: Map<ItemId, number>;
+      aCoins: number;
+      bCoins: number;
+      aAccepted: boolean;
+      bAccepted: boolean;
+    }
+  >();
+  private readonly pendingTradeRequests = new Map<string, string>();
 
   private intervalId: ReturnType<typeof setInterval> | null = null;
 
@@ -205,6 +233,7 @@ export class GameSimulation {
     toolBelt.chisel = { itemId: "chisel", quantity: 1 };
     toolBelt.needle = { itemId: "needle", quantity: 1 };
     toolBelt.coin_pouch = { itemId: "coin_pouch", quantity: 1 };
+    toolBelt.rune_pouch = { itemId: "rune_pouch", quantity: 1 };
 
     return {
       id: "local-player",
@@ -218,17 +247,19 @@ export class GameSimulation {
       targetObjectId: null,
       activeStation: null,
       activeShopId: null,
+      activeDialogue: null,
       furnaceFuel: 0,
       currentHp: 10,
       currentPrayer: 1,
       activePrayers: [],
-      magicUnlocked: false,
+      magicUnlocked: true,
+      claimedMagePack: false,
       currentMana: computeMaxMana(1, 0),
       runePouch: {
-        air_rune: 0,
-        water_rune: 0,
-        earth_rune: 0,
-        fire_rune: 0
+        air_rune: 10,
+        water_rune: 10,
+        earth_rune: 10,
+        fire_rune: 10
       },
       coins: 0,
       selectedSpell: null,
@@ -259,7 +290,8 @@ export class GameSimulation {
         ranged: { xp: 0, level: 1 },
         magic: { xp: 0, level: 1 },
         hitpoints: { xp: 1154, level: 10 }
-      }
+      },
+      quests: {}
     };
   }
 
@@ -345,6 +377,7 @@ export class GameSimulation {
       furnaceFuel: this.player.furnaceFuel,
       currentPrayer: this.player.currentPrayer,
       magicUnlocked: this.player.magicUnlocked,
+      claimedMagePack: this.player.claimedMagePack,
       currentMana: this.player.currentMana,
       runePouch: { ...this.player.runePouch },
       coins: this.player.coins,
@@ -353,6 +386,7 @@ export class GameSimulation {
       chest: { ...this.player.chest },
       bankUnlocked: this.player.bankUnlocked,
       bank: { ...this.player.bank },
+      quests: this.cloneQuests(this.player.quests),
       skills: {
         woodcutting: { ...this.player.skills.woodcutting },
         firemaking: { ...this.player.skills.firemaking },
@@ -407,7 +441,14 @@ export class GameSimulation {
           ranged: { ...this.player.skills.ranged },
           magic: { ...this.player.skills.magic },
           hitpoints: { ...this.player.skills.hitpoints }
-        }
+        },
+        quests: this.cloneQuests(this.player.quests),
+        activeDialogue: this.player.activeDialogue
+          ? {
+              ...this.player.activeDialogue,
+              options: this.player.activeDialogue.options.map((o) => ({ ...o }))
+            }
+          : null
       },
       objects: this.world.objects.map((obj) => ({ ...obj })),
       fires: this.fires.map((fire) => ({ ...fire })),
@@ -464,8 +505,12 @@ export class GameSimulation {
     return true;
   };
 
-  private pushEvent(category: GameEvent["category"], message: string): void {
-    this.eventsThisTick.push({ tick: this.tick, category, message });
+  private pushEvent(
+    category: GameEvent["category"],
+    message: string,
+    channel: GameEvent["channel"] = "game"
+  ): void {
+    this.eventsThisTick.push({ tick: this.tick, category, channel, message });
   }
 
   private applySave(save: SavedGameState): void {
@@ -493,6 +538,7 @@ export class GameSimulation {
     this.player.action = "idle";
     this.player.targetObjectId = null;
     this.player.activeStation = null;
+    this.player.activeDialogue = null;
     this.player.furnaceFuel = Math.max(0, Math.floor(save.furnaceFuel ?? 0));
     this.walkQueue = [];
     this.pendingObjectId = null;
@@ -551,7 +597,7 @@ export class GameSimulation {
       if (!("needle" in save.toolBelt)) {
         restoredBelt.needle = { itemId: "needle", quantity: 1 };
       }
-      if (!("rune_pouch" in save.toolBelt) && save.magicUnlocked) {
+      if (!("rune_pouch" in save.toolBelt)) {
         restoredBelt.rune_pouch = { itemId: "rune_pouch", quantity: 1 };
       }
       if (!("coin_pouch" in save.toolBelt)) {
@@ -593,7 +639,8 @@ export class GameSimulation {
       save.currentPrayer !== undefined
         ? Math.max(0, Math.min(this.player.skills.prayer.level, Math.floor(save.currentPrayer)))
         : this.player.skills.prayer.level;
-    this.player.magicUnlocked = Boolean(save.magicUnlocked);
+    this.player.magicUnlocked = save.magicUnlocked !== false;
+    this.player.claimedMagePack = Boolean(save.claimedMagePack);
     this.player.runePouch = {
       air_rune: Math.max(0, Math.floor(save.runePouch?.air_rune ?? 0)),
       water_rune: Math.max(0, Math.floor(save.runePouch?.water_rune ?? 0)),
@@ -610,6 +657,7 @@ export class GameSimulation {
     this.player.chest = this.sanitizeStorageMap(save.chest);
     this.player.bankUnlocked = Boolean(save.bankUnlocked);
     this.player.bank = this.sanitizeStorageMap(save.bank);
+    this.player.quests = this.cloneQuests(save.quests);
     const maxMana = this.getMaxMana();
     this.player.currentMana =
       save.currentMana !== undefined
@@ -841,6 +889,13 @@ export class GameSimulation {
   }
 
   public removePlayer(id: string): void {
+    this.cancelTradeFor(id, "disconnected");
+    this.pendingTradeRequests.delete(id);
+    for (const [targetId, reqId] of this.pendingTradeRequests.entries()) {
+      if (reqId === id) {
+        this.pendingTradeRequests.delete(targetId);
+      }
+    }
     this.sharedPlayers.delete(id);
   }
 
@@ -870,6 +925,18 @@ export class GameSimulation {
       } else {
         this.player.activeStation = "crafting";
       }
+    } else if (command.type === "trade_request") {
+      this.requestTradeFor(id, command.targetName);
+    } else if (command.type === "trade_add_item") {
+      this.addTradeItemFor(id, command.slotIndex, command.quantity);
+    } else if (command.type === "trade_remove_item") {
+      this.removeTradeItemFor(id, command.itemId);
+    } else if (command.type === "trade_set_coins") {
+      this.setTradeCoinsFor(id, command.amount);
+    } else if (command.type === "trade_accept") {
+      this.acceptTradeFor(id);
+    } else if (command.type === "trade_cancel") {
+      this.cancelTradeFor(id);
     } else {
       this.commandQueue.push(command);
     }
@@ -883,11 +950,289 @@ export class GameSimulation {
     const otherPlayers = this.buildRemotePlayers(id);
     const snap = this.getSnapshot();
     const world = this.world;
+    const activeTrade = this.buildActiveTradeFor(id);
     this.savePlayerContext(ctx);
     return {
-      snapshot: { ...snap, otherPlayers },
+      snapshot: {
+        ...snap,
+        player: { ...snap.player, activeTrade },
+        otherPlayers
+      },
       world
     };
+  }
+
+  private buildActiveTradeFor(playerId: string): ActiveTradeState | null {
+    const trade = this.activeTrades.get(playerId);
+    if (!trade) return null;
+    const isA = trade.aId === playerId;
+    const partnerId = isA ? trade.bId : trade.aId;
+    const partnerCtx = this.sharedPlayers.get(partnerId);
+    if (!partnerCtx) return null;
+    const myOfferMap = isA ? trade.aOffer : trade.bOffer;
+    const theirOfferMap = isA ? trade.bOffer : trade.aOffer;
+    return {
+      partnerId,
+      partnerName: partnerCtx.player.name,
+      myOffer: [...myOfferMap.entries()].map(([itemId, quantity]) => ({ itemId, quantity })),
+      theirOffer: [...theirOfferMap.entries()].map(([itemId, quantity]) => ({ itemId, quantity })),
+      myCoins: isA ? trade.aCoins : trade.bCoins,
+      theirCoins: isA ? trade.bCoins : trade.aCoins,
+      myAccepted: isA ? trade.aAccepted : trade.bAccepted,
+      theirAccepted: isA ? trade.bAccepted : trade.aAccepted
+    };
+  }
+
+  private pushSharedEvent(
+    playerId: string,
+    category: GameEvent["category"],
+    message: string,
+    channel: GameEvent["channel"] = "chat"
+  ): void {
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!ctx) return;
+    ctx.eventsThisTick.push({ tick: this.tick, category, channel, message });
+  }
+
+  public requestTradeFor(requesterId: string, targetName: string): boolean {
+    const reqCtx = this.sharedPlayers.get(requesterId);
+    if (!reqCtx) return false;
+    const cleanTarget = targetName.trim().toLowerCase();
+    const targetCtx = [...this.sharedPlayers.values()].find(
+      (c) => c.player.name.toLowerCase() === cleanTarget
+    );
+    if (!targetCtx) {
+      this.pushSharedEvent(requesterId, "warning", `Player "${targetName}" is not online.`);
+      return false;
+    }
+    if (targetCtx.id === requesterId) {
+      this.pushSharedEvent(requesterId, "warning", "You can't trade with yourself.");
+      return false;
+    }
+    if (this.activeTrades.has(requesterId) || this.activeTrades.has(targetCtx.id)) {
+      this.pushSharedEvent(requesterId, "warning", "One of you is already in a trade.");
+      return false;
+    }
+    // If target already requested to trade with requester, open the trade session!
+    if (this.pendingTradeRequests.get(requesterId) === targetCtx.id) {
+      this.pendingTradeRequests.delete(requesterId);
+      this.pendingTradeRequests.delete(targetCtx.id);
+      const session = {
+        aId: targetCtx.id,
+        bId: requesterId,
+        aOffer: new Map<ItemId, number>(),
+        bOffer: new Map<ItemId, number>(),
+        aCoins: 0,
+        bCoins: 0,
+        aAccepted: false,
+        bAccepted: false
+      };
+      this.activeTrades.set(session.aId, session);
+      this.activeTrades.set(session.bId, session);
+      this.pushSharedEvent(session.aId, "skill", `Trading with ${reqCtx.player.name}.`);
+      this.pushSharedEvent(session.bId, "skill", `Trading with ${targetCtx.player.name}.`);
+      return true;
+    }
+    this.pendingTradeRequests.set(targetCtx.id, requesterId);
+    this.pushSharedEvent(requesterId, "info", `Sent trade request to ${targetCtx.player.name}.`);
+    this.pushSharedEvent(
+      targetCtx.id,
+      "skill",
+      `${reqCtx.player.name} wishes to trade with you! Type /trade ${reqCtx.player.name} to accept.`
+    );
+    return true;
+  }
+
+  public addTradeItemFor(playerId: string, slotIndex: number, quantity?: number): void {
+    const trade = this.activeTrades.get(playerId);
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!trade || !ctx) return;
+    if (slotIndex < 0 || slotIndex >= INVENTORY_SIZE) return;
+    const slot = ctx.player.inventory[slotIndex];
+    if (!slot) return;
+    const owned = ctx.player.inventory.reduce(
+      (sum, s) => (s && s.itemId === slot.itemId ? sum + s.quantity : sum),
+      0
+    );
+    const isA = trade.aId === playerId;
+    const offer = isA ? trade.aOffer : trade.bOffer;
+    const addQty = Math.max(1, Math.floor(quantity ?? slot.quantity));
+    const nextQty = Math.min(owned, (offer.get(slot.itemId) ?? 0) + addQty);
+    if (nextQty > 0) {
+      offer.set(slot.itemId, nextQty);
+      trade.aAccepted = false;
+      trade.bAccepted = false;
+    }
+  }
+
+  public removeTradeItemFor(playerId: string, itemId: ItemId): void {
+    const trade = this.activeTrades.get(playerId);
+    if (!trade) return;
+    const isA = trade.aId === playerId;
+    const offer = isA ? trade.aOffer : trade.bOffer;
+    if (offer.delete(itemId)) {
+      trade.aAccepted = false;
+      trade.bAccepted = false;
+    }
+  }
+
+  public setTradeCoinsFor(playerId: string, amount: number): void {
+    const trade = this.activeTrades.get(playerId);
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!trade || !ctx) return;
+    const clamped = Math.max(0, Math.min(ctx.player.coins, Math.floor(Number.isFinite(amount) ? amount : 0)));
+    if (trade.aId === playerId) {
+      trade.aCoins = clamped;
+    } else {
+      trade.bCoins = clamped;
+    }
+    trade.aAccepted = false;
+    trade.bAccepted = false;
+  }
+
+  public cancelTradeFor(playerId: string, reason?: string): void {
+    const trade = this.activeTrades.get(playerId);
+    if (!trade) return;
+    this.activeTrades.delete(trade.aId);
+    this.activeTrades.delete(trade.bId);
+    const msg = reason ? `Trade cancelled (${reason}).` : "Trade declined.";
+    this.pushSharedEvent(trade.aId, "info", msg);
+    this.pushSharedEvent(trade.bId, "info", msg);
+  }
+
+  private countPlayerBagItem(player: PlayerState, itemId: ItemId): number {
+    return player.inventory.reduce((sum, s) => (s && s.itemId === itemId ? sum + s.quantity : sum), 0);
+  }
+
+  private freeSlotsAfterSwap(
+    player: PlayerState,
+    outgoing: Map<ItemId, number>,
+    incoming: Map<ItemId, number>
+  ): boolean {
+    const simBag = player.inventory.map((s) => (s ? { ...s } : null));
+    for (const [itemId, qty] of outgoing.entries()) {
+      let rem = qty;
+      for (let i = 0; i < simBag.length && rem > 0; i++) {
+        const s = simBag[i];
+        if (!s || s.itemId !== itemId) continue;
+        const take = Math.min(s.quantity, rem);
+        s.quantity -= take;
+        rem -= take;
+        if (s.quantity <= 0) simBag[i] = null;
+      }
+      if (rem > 0) return false;
+    }
+    for (const [itemId, qty] of incoming.entries()) {
+      const def = ITEM_DEFS[itemId];
+      if (!def) return false;
+      if (def.stackable) {
+        const existingIdx = simBag.findIndex((s) => s?.itemId === itemId);
+        if (existingIdx >= 0) {
+          simBag[existingIdx]!.quantity += qty;
+        } else {
+          const emptyIdx = simBag.findIndex((s) => s === null);
+          if (emptyIdx === -1) return false;
+          simBag[emptyIdx] = { itemId, quantity: qty };
+        }
+      } else {
+        for (let q = 0; q < qty; q++) {
+          const emptyIdx = simBag.findIndex((s) => s === null);
+          if (emptyIdx === -1) return false;
+          simBag[emptyIdx] = { itemId, quantity: 1 };
+        }
+      }
+    }
+    return true;
+  }
+
+  private applyTradeSwap(
+    player: PlayerState,
+    outgoing: Map<ItemId, number>,
+    incoming: Map<ItemId, number>,
+    outCoins: number,
+    inCoins: number
+  ): void {
+    player.coins = player.coins - outCoins + inCoins;
+    for (const [itemId, qty] of outgoing.entries()) {
+      let rem = qty;
+      for (let i = 0; i < player.inventory.length && rem > 0; i++) {
+        const s = player.inventory[i];
+        if (!s || s.itemId !== itemId) continue;
+        const take = Math.min(s.quantity, rem);
+        if (s.quantity - take <= 0) {
+          player.inventory[i] = null;
+        } else {
+          player.inventory[i] = { itemId, quantity: s.quantity - take };
+        }
+        rem -= take;
+      }
+    }
+    for (const [itemId, qty] of incoming.entries()) {
+      const def = ITEM_DEFS[itemId];
+      if (def.stackable) {
+        const existingIdx = player.inventory.findIndex((s) => s?.itemId === itemId);
+        if (existingIdx >= 0) {
+          const cur = player.inventory[existingIdx]!;
+          player.inventory[existingIdx] = { itemId, quantity: cur.quantity + qty };
+        } else {
+          const emptyIdx = player.inventory.findIndex((s) => s === null);
+          if (emptyIdx >= 0) player.inventory[emptyIdx] = { itemId, quantity: qty };
+        }
+      } else {
+        for (let q = 0; q < qty; q++) {
+          const emptyIdx = player.inventory.findIndex((s) => s === null);
+          if (emptyIdx >= 0) player.inventory[emptyIdx] = { itemId, quantity: 1 };
+        }
+      }
+    }
+  }
+
+  public acceptTradeFor(playerId: string): boolean {
+    const trade = this.activeTrades.get(playerId);
+    if (!trade) return false;
+    if (trade.aId === playerId) trade.aAccepted = true;
+    else trade.bAccepted = true;
+    if (!trade.aAccepted || !trade.bAccepted) return false;
+
+    const aCtx = this.sharedPlayers.get(trade.aId);
+    const bCtx = this.sharedPlayers.get(trade.bId);
+    if (!aCtx || !bCtx) {
+      this.cancelTradeFor(playerId, "disconnected");
+      return false;
+    }
+
+    const aValid =
+      aCtx.player.coins >= trade.aCoins &&
+      [...trade.aOffer.entries()].every(([id, q]) => this.countPlayerBagItem(aCtx.player, id) >= q);
+    const bValid =
+      bCtx.player.coins >= trade.bCoins &&
+      [...trade.bOffer.entries()].every(([id, q]) => this.countPlayerBagItem(bCtx.player, id) >= q);
+    if (!aValid || !bValid) {
+      trade.aAccepted = false;
+      trade.bAccepted = false;
+      this.pushSharedEvent(trade.aId, "warning", "Trade failed: offered items or coins are no longer available.");
+      this.pushSharedEvent(trade.bId, "warning", "Trade failed: offered items or coins are no longer available.");
+      return false;
+    }
+
+    if (
+      !this.freeSlotsAfterSwap(aCtx.player, trade.aOffer, trade.bOffer) ||
+      !this.freeSlotsAfterSwap(bCtx.player, trade.bOffer, trade.aOffer)
+    ) {
+      trade.aAccepted = false;
+      trade.bAccepted = false;
+      this.pushSharedEvent(trade.aId, "warning", "Trade failed: not enough free bag space.");
+      this.pushSharedEvent(trade.bId, "warning", "Trade failed: not enough free bag space.");
+      return false;
+    }
+
+    this.applyTradeSwap(aCtx.player, trade.aOffer, trade.bOffer, trade.aCoins, trade.bCoins);
+    this.applyTradeSwap(bCtx.player, trade.bOffer, trade.aOffer, trade.bCoins, trade.aCoins);
+    this.activeTrades.delete(trade.aId);
+    this.activeTrades.delete(trade.bId);
+    this.pushSharedEvent(trade.aId, "skill", `Trade with ${bCtx.player.name} completed!`);
+    this.pushSharedEvent(trade.bId, "skill", `Trade with ${aCtx.player.name} completed!`);
+    return true;
   }
 
   public exportSaveFor(id: string): SavedGameState | undefined {
@@ -1135,6 +1480,7 @@ export class GameSimulation {
         this.pendingNpcId = null;
         this.combatNpcId = null;
         this.player.targetNpcId = null;
+        this.player.activeDialogue = null;
         this.pendingGroundItemId = null;
         this.player.targetObjectId = null;
         this.player.activeStation = null;
@@ -1544,6 +1890,83 @@ export class GameSimulation {
         break;
       }
 
+      case "close_dialogue": {
+        this.player.activeDialogue = null;
+        break;
+      }
+
+      case "dialogue_choice": {
+        const dlg = this.player.activeDialogue;
+        if (!dlg) {
+          break;
+        }
+        const opt = dlg.options.find((o) => o.id === cmd.optionId);
+        if (!opt) {
+          break;
+        }
+        const def = NPC_DEFS[dlg.npcKind];
+        if (opt.action === "accept_quest" && opt.questId) {
+          const qDef = QUEST_DEFS[opt.questId];
+          const existing = this.player.quests[opt.questId];
+          if (qDef && (!existing || existing.status === "not_started")) {
+            const missing = getMissingQuestRequirements(qDef, this.player.skills);
+            if (qDef.requiresMagicUnlocked && !this.player.magicUnlocked) {
+              this.pushEvent(
+                "warning",
+                `Speak with Mage Alaric at the Arcane Emporium to unlock Magic before starting ${qDef.name}.`
+              );
+            } else if (missing.length > 0) {
+              this.pushEvent(
+                "warning",
+                `You need ${missing.join(", ")} to start ${qDef.name}.`
+              );
+            } else {
+              this.player.quests[opt.questId] = { status: "in_progress", progress: {} };
+              this.pushEvent("skill", `Quest started: ${qDef.name}!`);
+            }
+          }
+          this.player.activeDialogue = null;
+          break;
+        }
+        if (opt.action === "complete_quest" && opt.questId) {
+          const qDef = QUEST_DEFS[opt.questId];
+          const existing = this.player.quests[opt.questId];
+          if (
+            qDef &&
+            existing?.status === "in_progress" &&
+            areQuestObjectivesComplete(qDef, existing, (itemId) => this.countItemInInventory(itemId))
+          ) {
+            for (const obj of qDef.objectives) {
+              if (obj.kind === "deliver" && obj.consumeOnTurnIn && obj.itemId) {
+                this.consumeItemFromInventory(obj.itemId, obj.target);
+              }
+            }
+            existing.status = "completed";
+            this.grantQuestRewards(qDef.id);
+          }
+          this.player.activeDialogue = null;
+          break;
+        }
+        if (opt.action === "open_shop" && def.shopId) {
+          this.player.activeDialogue = null;
+          this.player.activeStation = "shop";
+          this.player.activeShopId = def.shopId;
+          break;
+        }
+        if (opt.action === "next" && def.dialogue && def.dialogue.length > 0) {
+          const idx = this.npcDialogueIndex.get(dlg.npcId) ?? 0;
+          const nextLine = def.dialogue[idx % def.dialogue.length];
+          this.npcDialogueIndex.set(dlg.npcId, idx + 1);
+          this.player.activeDialogue = {
+            ...dlg,
+            text: nextLine
+          };
+          break;
+        }
+        this.player.activeDialogue = null;
+        break;
+      }
+
       case "add_fuel": {
         if (this.player.activeStation !== "furnace") {
           this.pushEvent("warning", "Walk to the furnace to add fuel.");
@@ -1619,6 +2042,7 @@ export class GameSimulation {
         this.addItemToInventory(recipe.barId, 1);
         this.grantXp("smithing", recipe.xpReward);
         this.pushEvent("info", `You smelt a ${recipe.name.toLowerCase()}.`);
+        this.recordQuestProgress("smelt", { itemId: recipe.barId });
         break;
       }
 
@@ -1651,6 +2075,7 @@ export class GameSimulation {
         this.grantXp("smithing", recipe.xpReward);
         const qtyText = recipe.outputQuantity > 1 ? `${recipe.outputQuantity}× ` : "a ";
         this.pushEvent("info", `You forge ${qtyText}${outDef.name.toLowerCase()}!`);
+        this.recordQuestProgress("forge", { itemId: recipe.outputItemId });
         break;
       }
 
@@ -2053,6 +2478,7 @@ export class GameSimulation {
             "info",
             `You successfully cook the ${ITEM_DEFS[recipe.cookedItemId].name.toLowerCase()}.`
           );
+          this.recordQuestProgress("cook", { itemId: recipe.cookedItemId });
         }
         break;
       }
@@ -2113,7 +2539,7 @@ export class GameSimulation {
           break;
         }
         if (!this.player.magicUnlocked) {
-          this.pushEvent("warning", "Speak with Mage Alaric near the altar to learn Magic first.");
+          this.pushEvent("warning", "Speak with Mage Alaric at the Arcane Emporium in Capital City to learn Magic first.");
           return;
         }
         const spell = SPELL_BY_ID[cmd.spellId];
@@ -2139,7 +2565,10 @@ export class GameSimulation {
 
       case "cast_utility_spell": {
         if (!this.player.magicUnlocked) {
-          this.pushEvent("warning", "Speak with Mage Alaric near the altar to learn Magic first.");
+          this.pushEvent(
+            "warning",
+            "Speak with Mage Alaric at the Arcane Emporium in Capital City to learn Magic first."
+          );
           return;
         }
         const spell = SPELL_BY_ID[cmd.spellId];
@@ -2221,6 +2650,7 @@ export class GameSimulation {
             "skill",
             `Your spell awakens an ${enchant.label}! (+${spell.baseXp} Magic XP)`
           );
+          this.recordQuestProgress("enchant_any", { itemId: enchant.outputItemId });
         }
         break;
       }
@@ -2240,7 +2670,7 @@ export class GameSimulation {
         if (!this.hasRunePouch()) {
           this.pushEvent(
             "warning",
-            "Speak with Mage Alaric near the altar to receive a rune pouch first."
+            "Speak with Mage Alaric at the Arcane Emporium in Capital City to receive a rune pouch first."
           );
           return;
         }
@@ -2519,9 +2949,23 @@ export class GameSimulation {
       case "load_save":
       case "chat_say": {
         if ("message" in cmd) {
-          const text = cmd.message.trim().slice(0, 140);
-          if (text.length > 0) {
-            this.pushEvent("info", `${this.player.name}: ${text}`);
+          const parsed = parseChatCommand(cmd.message);
+          if (parsed.kind === "who") {
+            this.pushEvent("info", `Online (1): ${this.player.name} (solo mode)`, "chat");
+          } else if (parsed.kind === "whisper" || parsed.kind === "whisper_usage") {
+            this.pushEvent(
+              "warning",
+              "Whispers are available when connected to a multiplayer server.",
+              "chat"
+            );
+          } else if (parsed.kind === "trade" || parsed.kind === "trade_usage") {
+            this.pushEvent(
+              "warning",
+              "Trading is available when connected to a multiplayer server.",
+              "chat"
+            );
+          } else if (parsed.kind === "say") {
+            this.pushEvent("info", `${this.player.name}: ${parsed.body}`, "chat");
           }
         }
         break;
@@ -2872,6 +3316,26 @@ export class GameSimulation {
         this.player.targetNpcId = null;
         this.player.action = "idle";
         this.pushEvent("skill", `You defeated the ${def.name.toLowerCase()}!`);
+        this.recordQuestProgress("kill", { npcKind: npc.kind });
+
+        if (
+          npc.kind === "dark_wizard" &&
+          this.player.quests.missing_grimoire?.status === "in_progress" &&
+          this.countItemInInventory("royal_grimoire") === 0 &&
+          (this.player.bank.royal_grimoire ?? 0) === 0 &&
+          (this.player.chest.royal_grimoire ?? 0) === 0
+        ) {
+          this.groundItems.push({
+            id: this.nextGroundItemId++,
+            itemId: "royal_grimoire",
+            quantity: 1,
+            x: npc.x,
+            z: npc.z,
+            droppedAtTick: this.tick,
+            despawnAtTick: this.tick + GROUND_ITEM_DESPAWN_TICKS
+          });
+          this.pushEvent("skill", "The dark wizard drops the stolen Royal grimoire!");
+        }
 
         if (def.drops) {
           for (const drop of def.drops) {
@@ -2936,6 +3400,207 @@ export class GameSimulation {
     }
   }
 
+  private cloneQuests(
+    quests?: Partial<Record<QuestId, QuestProgressState>>
+  ): Partial<Record<QuestId, QuestProgressState>> {
+    const out: Partial<Record<QuestId, QuestProgressState>> = {};
+    if (!quests) {
+      return out;
+    }
+    for (const id of QUEST_IDS) {
+      const entry = quests[id];
+      if (!entry) {
+        continue;
+      }
+      const status =
+        entry.status === "in_progress" || entry.status === "completed"
+          ? entry.status
+          : "not_started";
+      const progress: Record<string, number> = {};
+      if (entry.progress && typeof entry.progress === "object") {
+        for (const [k, v] of Object.entries(entry.progress)) {
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+            progress[k] = Math.floor(v);
+          }
+        }
+      }
+      out[id] = { status, progress };
+    }
+    return out;
+  }
+
+  private recordQuestProgress(
+    kind: "cook" | "mine" | "smelt" | "forge" | "kill" | "enchant_any",
+    payload: { itemId?: ItemId; npcKind?: NpcKind }
+  ): void {
+    for (const id of QUEST_IDS) {
+      const state = this.player.quests[id];
+      if (!state || state.status !== "in_progress") {
+        continue;
+      }
+      const def = QUEST_DEFS[id];
+      for (const obj of def.objectives) {
+        if (obj.kind !== kind) {
+          continue;
+        }
+        let matches = false;
+        if (kind === "kill") {
+          matches = Boolean(obj.npcKind && payload.npcKind === obj.npcKind);
+        } else if (kind === "forge") {
+          matches = Boolean(payload.itemId && isBronzeForgedItem(payload.itemId));
+        } else if (kind === "enchant_any") {
+          matches = Boolean(
+            payload.itemId && obj.itemIds && obj.itemIds.includes(payload.itemId)
+          );
+        } else {
+          matches = Boolean(obj.itemId && payload.itemId === obj.itemId);
+        }
+        if (!matches) {
+          continue;
+        }
+        const prev = state.progress[obj.id] ?? 0;
+        if (prev >= obj.target) {
+          continue;
+        }
+        const next = Math.min(obj.target, prev + 1);
+        state.progress[obj.id] = next;
+        this.pushEvent(
+          "skill",
+          `Quest progress (${def.name}): ${obj.label} (${next}/${obj.target})`
+        );
+      }
+    }
+  }
+
+  private grantQuestRewards(questId: QuestId): void {
+    const def = QUEST_DEFS[questId];
+    const rewards = def.rewards;
+    if (rewards.coins && rewards.coins > 0) {
+      this.player.coins += rewards.coins;
+    }
+    if (rewards.xp) {
+      for (const [skillId, amount] of Object.entries(rewards.xp) as [SkillId, number][]) {
+        if (amount > 0) {
+          this.grantXp(skillId, amount);
+        }
+      }
+    }
+    if (rewards.items) {
+      for (const item of rewards.items) {
+        if (!this.addItemToInventory(item.itemId, item.quantity)) {
+          this.groundItems.push({
+            id: this.nextGroundItemId++,
+            itemId: item.itemId,
+            quantity: item.quantity,
+            x: this.player.x,
+            z: this.player.z,
+            droppedAtTick: this.tick,
+            despawnAtTick: this.tick + GROUND_ITEM_DESPAWN_TICKS
+          });
+        }
+      }
+    }
+    this.pushEvent("skill", `Quest complete: ${def.name}! Rewards: ${def.rewardSummary}.`);
+  }
+
+  private handleQuestNpcInteraction(
+    npcId: number,
+    npcKind: NpcKind,
+    npcName: string,
+    hasShop: boolean
+  ): boolean {
+    const quests = getQuestsForNpc(npcKind);
+    if (quests.length === 0) {
+      return false;
+    }
+
+    const shopOption: DialogueOption[] = hasShop
+      ? [{ id: "trade", label: "Browse shop", action: "open_shop" }]
+      : [];
+
+    for (const def of quests) {
+      const state = this.player.quests[def.id];
+      if (!state || state.status === "not_started") {
+        if (def.requiresMagicUnlocked && !this.player.magicUnlocked) {
+          this.player.activeDialogue = {
+            npcId,
+            npcKind,
+            speakerName: npcName,
+            text: "Speak with Mage Alaric at the Arcane Emporium first, then return for my quest.",
+            options: [...shopOption, { id: "close", label: "Okay", action: "close" }]
+          };
+          return true;
+        }
+        const missing = getMissingQuestRequirements(def, this.player.skills);
+        if (missing.length > 0) {
+          this.player.activeDialogue = {
+            npcId,
+            npcKind,
+            speakerName: npcName,
+            text: `I have a task for you (${def.name}), but you need ${missing.join(" and ")} before you're ready. Return once you've trained up!`,
+            options: [...shopOption, { id: "close", label: "I'll come back later", action: "close" }]
+          };
+          return true;
+        }
+        const recText = def.recommendedCombat
+          ? ` (Recommended Combat: ${def.recommendedCombat}+)`
+          : "";
+        this.player.activeDialogue = {
+          npcId,
+          npcKind,
+          speakerName: npcName,
+          text: `${def.startDialogue}${recText}`,
+          options: [
+            {
+              id: "accept",
+              label: `Accept Quest: ${def.name}`,
+              action: "accept_quest",
+              questId: def.id
+            },
+            { id: "decline", label: "Not right now", action: "decline" },
+            ...shopOption
+          ]
+        };
+        return true;
+      }
+
+      if (state.status === "in_progress") {
+        const ready = areQuestObjectivesComplete(def, state, (itemId) =>
+          this.countItemInInventory(itemId)
+        );
+        if (!ready) {
+          this.player.activeDialogue = {
+            npcId,
+            npcKind,
+            speakerName: npcName,
+            text: def.inProgressDialogue,
+            options: [...shopOption, { id: "close", label: "I'll keep working on it", action: "close" }]
+          };
+          return true;
+        }
+        this.player.activeDialogue = {
+          npcId,
+          npcKind,
+          speakerName: npcName,
+          text: def.completeDialogue,
+          options: [
+            {
+              id: "complete",
+              label: `Complete Quest: ${def.name}`,
+              action: "complete_quest",
+              questId: def.id
+            },
+            { id: "decline", label: "Hold on a moment", action: "decline" },
+            ...shopOption
+          ]
+        };
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   private processNpcInteraction(npcId: number): void {
     const npc = this.world.npcs.find((n) => n.id === npcId);
     if (!npc) {
@@ -2958,6 +3623,11 @@ export class GameSimulation {
 
     const def = NPC_DEFS[npc.kind];
     if (def.shopId) {
+      if (this.handleQuestNpcInteraction(npc.id, npc.kind, def.name, true)) {
+        this.pendingNpcId = null;
+        this.player.action = "idle";
+        return;
+      }
       this.player.activeStation = "shop";
       this.player.activeShopId = def.shopId;
       this.pendingNpcId = null;
@@ -2966,10 +3636,11 @@ export class GameSimulation {
       return;
     }
 
-    if (npc.kind === "mage_trainer" && !this.player.magicUnlocked) {
+    if (npc.kind === "mage_trainer" && !this.player.claimedMagePack) {
       this.player.magicUnlocked = true;
+      this.player.claimedMagePack = true;
       this.player.currentMana = this.getMaxMana();
-      // Attach the Rune Pouch to the Tool Belt and fill it with starter runes.
+      // Ensure the Rune Pouch is attached to the Tool Belt and fill it with starter runes.
       if (!this.player.toolBelt.rune_pouch) {
         this.player.toolBelt.rune_pouch = { itemId: "rune_pouch", quantity: 1 };
       }
@@ -2993,7 +3664,7 @@ export class GameSimulation {
       }
       this.pushEvent(
         "skill",
-        `${def.name} unlocks your arcane potential! Magic is now available in your Spells tab.`
+        `${def.name} hands you an apprentice's rune bundle from the Arcane Emporium!`
       );
       this.pushEvent(
         "info",
@@ -3001,11 +3672,26 @@ export class GameSimulation {
           ? `${def.name} fills your rune pouch and places a wooden staff at your feet.`
           : `${def.name} gives you a wooden staff and fills your rune pouch with starter runes.`
       );
+    } else if (this.handleQuestNpcInteraction(npc.id, npc.kind, def.name, false)) {
+      // Quest dialogue popup opened above.
     } else if (def.dialogue && def.dialogue.length > 0) {
       const idx = this.npcDialogueIndex.get(npc.id) ?? 0;
       const line = def.dialogue[idx % def.dialogue.length];
       this.npcDialogueIndex.set(npc.id, idx + 1);
-      this.pushEvent("info", `${def.name}: "${line}"`);
+      const options: DialogueOption[] =
+        def.dialogue.length > 1
+          ? [
+              { id: "next", label: "Tell me more", action: "next" },
+              { id: "close", label: "Goodbye", action: "close" }
+            ]
+          : [{ id: "close", label: "Goodbye", action: "close" }];
+      this.player.activeDialogue = {
+        npcId: npc.id,
+        npcKind: npc.kind,
+        speakerName: def.name,
+        text: line,
+        options
+      };
     } else {
       this.pushEvent("info", `${def.name}: ${def.examine}`);
     }
@@ -3344,6 +4030,9 @@ export class GameSimulation {
     if (Math.random() <= successChance) {
       this.addItemToInventory(rewardItemId, 1);
       this.grantXp(skillId, def.xpReward);
+      if (isMining) {
+        this.recordQuestProgress("mine", { itemId: rewardItemId });
+      }
 
       const item = ITEM_DEFS[rewardItemId];
       this.pushEvent(

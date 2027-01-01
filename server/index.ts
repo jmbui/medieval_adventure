@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream";
 
 import { TICK_MS } from "../src/shared/data.ts";
 import type { ClientCommand, GameEvent } from "../src/shared/protocol.ts";
+import { parseChatCommand } from "../src/shared/social.ts";
 import { GameSimulation } from "../src/sim/simulation.ts";
 import { AuthStore, sanitizeUsername } from "./auth.ts";
 import { PlayerStore } from "./store.ts";
@@ -107,10 +108,23 @@ function sendJson(session: ClientSession, data: unknown): void {
 /**
  * Broadcast a discrete GameEvent to all connected players.
  */
-function broadcastEvent(message: string, category: GameEvent["category"] = "info"): void {
+function broadcastEvent(
+  message: string,
+  category: GameEvent["category"] = "info",
+  channel: GameEvent["channel"] = "chat"
+): void {
   for (const s of sessions.values()) {
-    s.pendingEvents.push({ tick: 0, category, message });
+    s.pendingEvents.push({ tick: 0, category, channel, message });
   }
+}
+
+function sendPrivateEvent(
+  session: ClientSession,
+  message: string,
+  category: GameEvent["category"] = "info",
+  channel: GameEvent["channel"] = "chat"
+): void {
+  session.pendingEvents.push({ tick: 0, category, channel, message });
 }
 
 /**
@@ -288,10 +302,55 @@ function handleClientMessage(session: ClientSession, raw: string): void {
   }
 
   if (msg.type === "chat_say") {
-    const text = String(msg.message ?? "").trim().slice(0, 140);
-    if (text.length > 0) {
-      broadcastEvent(`${session.name}: ${text}`);
+    const parsed = parseChatCommand(String(msg.message ?? ""));
+    if (parsed.kind === "empty") {
+      return;
     }
+    if (parsed.kind === "who") {
+      const onlineNames = [...sessions.values()]
+        .filter((s) => s.authenticated)
+        .map((s) => s.name);
+      sendPrivateEvent(
+        session,
+        `Online (${onlineNames.length}): ${onlineNames.join(", ")}`,
+        "info"
+      );
+      return;
+    }
+    if (parsed.kind === "trade_usage") {
+      sendPrivateEvent(session, "Usage: /trade <player name>", "warning");
+      return;
+    }
+    if (parsed.kind === "trade") {
+      sharedSim.requestTradeFor(session.id, parsed.targetName);
+      return;
+    }
+    if (parsed.kind === "whisper_usage") {
+      sendPrivateEvent(
+        session,
+        'Usage: /w <name> <message> (or /w "Guest 2" hello)',
+        "warning"
+      );
+      return;
+    }
+    if (parsed.kind === "whisper") {
+      const targetLower = parsed.targetName.toLowerCase();
+      const target = [...sessions.values()].find(
+        (s) => s.authenticated && s.name.toLowerCase() === targetLower
+      );
+      if (!target) {
+        sendPrivateEvent(session, `Player "${parsed.targetName}" is not online.`, "warning");
+        return;
+      }
+      if (target.id === session.id) {
+        sendPrivateEvent(session, "You can't whisper to yourself.", "warning");
+        return;
+      }
+      sendPrivateEvent(session, `[To ${target.name}]: ${parsed.body}`, "skill");
+      sendPrivateEvent(target, `[From ${session.name}]: ${parsed.body}`, "skill");
+      return;
+    }
+    broadcastEvent(`${session.name}: ${parsed.body}`);
     return;
   }
 

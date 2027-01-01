@@ -1026,6 +1026,14 @@ const MAGIC_DEFS: Partial<Record<ItemId, ItemDef>> = {
     equipSlot: "shield",
     stats: { magicBonus: 7, defenceBonus: 3, manaBonus: 3 }
   },
+  royal_grimoire: {
+    id: "royal_grimoire",
+    name: "Royal grimoire",
+    description: "A priceless volume stolen from the Royal Library's east stack.",
+    category: "spellbook",
+    color: "#6b1f2e",
+    accentColor: "#f0c85a"
+  },
   wizard_hat: {
     id: "wizard_hat",
     name: "Wizard hat",

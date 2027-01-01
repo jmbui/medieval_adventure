@@ -15,6 +15,7 @@ export class MinimapWidget {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly regionLabelEl: HTMLElement;
+  private readonly onlineBadgeEl: HTMLButtonElement;
   private readonly onCommand: (cmd: ClientCommand) => void;
 
   private lastSnapshot: GameSnapshot | null = null;
@@ -32,14 +33,22 @@ export class MinimapWidget {
         <span class="hud-minimap-north" aria-hidden="true">N</span>
       </div>
       <div class="hud-minimap-region">Starter Town</div>
+      <button class="hud-minimap-online" type="button" title="Click to list online players (/who)">
+        <span class="hud-online-dot" aria-hidden="true"></span>
+        <span class="hud-online-count">1 online</span>
+      </button>
     `;
     root.appendChild(this.container);
 
     this.canvas = this.container.querySelector(".hud-minimap-canvas")!;
     this.ctx = this.canvas.getContext("2d")!;
     this.regionLabelEl = this.container.querySelector(".hud-minimap-region")!;
+    this.onlineBadgeEl = this.container.querySelector(".hud-minimap-online")!;
 
     this.canvas.addEventListener("click", (evt) => this.handleClick(evt));
+    this.onlineBadgeEl.addEventListener("click", () => {
+      this.onCommand({ type: "chat_say", message: "/who" });
+    });
   }
 
   private handleClick(evt: MouseEvent): void {
@@ -150,6 +159,12 @@ export class MinimapWidget {
     }
 
     // Remote multiplayer players (bright cyan dots)
+    const onlineCount = 1 + (snapshot.otherPlayers?.length ?? 0);
+    const countSpan = this.onlineBadgeEl.querySelector(".hud-online-count");
+    if (countSpan) {
+      countSpan.textContent = `${onlineCount} online`;
+    }
+    this.onlineBadgeEl.classList.toggle("is-multi", onlineCount > 1);
     if (snapshot.otherPlayers) {
       ctx.fillStyle = "#48f0ff";
       for (const other of snapshot.otherPlayers) {

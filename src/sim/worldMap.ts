@@ -353,7 +353,8 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
           (lx >= 21 && lx <= 25 && lz >= 26 && lz <= 30) || // Potter's & Storage Shed floor
           (lx >= 4 && lx <= 8 && lz >= 15 && lz <= 19) || // Woodsman Cottage floor
           (lx >= 12 && lx <= 16 && lz >= 26 && lz <= 30) || // Miner Cottage floor
-          (lx >= 28 && lx <= 32 && lz >= 26 && lz <= 30)) // Mage Study floor
+          (lx >= 28 && lx <= 32 && lz >= 26 && lz <= 30) || // Old Study floor
+          (lx >= 31 && lx <= 37 && lz >= 2 && lz <= 8)) // Bank Vault basement floor
       ) {
         terrain = "stone";
         elevation = 0.03;
@@ -626,7 +627,6 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
 
     // Starter Town Bank Vault Basement (enclosed underground chamber at lx: 31..37, lz: 2..8)
     placeBuilding(31, 2, 7, 7, "town_wall", 32, 7, "slate", 1);
-    tryPlace("town_wall", originX + 32, originZ + 7);
     tryPlace("stairs_up", originX + 32, originZ + 7);
     tryPlace("chest", originX + 35, originZ + 4);
     tryPlace("gold_rock", originX + 36, originZ + 4);
@@ -658,9 +658,8 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
     placeBuilding(12, 26, 5, 5, "timber_wall", 14, 26, "thatch");
     trySpawnNpc("miner", originX + 14, originZ + 24);
 
-    // 8. Generic NPC House — Mage's Study (SE edge, stone, door facing west)
+    // 8. Generic NPC House — Old Study (SE edge, stone, door facing west)
     placeBuilding(28, 26, 5, 5, "town_wall", 28, 28, "slate");
-    trySpawnNpc("mage_trainer", originX + 26, originZ + 28);
 
     // 9 & 10. Town Priest (Altar) & Town Guard (Square entrance)
     trySpawnNpc("priest", originX + 22, originZ + 19);
@@ -1140,7 +1139,6 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
 
       // Capital City Grand Bank Vault Basement (enclosed chamber at lx: 2..10, lz: 2..9)
       placeCityBuilding(2, 2, 9, 8, "town_wall", 3, 7, "slate", 1);
-      tryPlace("town_wall", originX + 3, originZ + 7);
       tryPlace("stairs_up", originX + 3, originZ + 7);
       tryPlace("chest", originX + 7, originZ + 4);
       tryPlace("gold_rock", originX + 8, originZ + 4);
@@ -1194,6 +1192,7 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       // West Market North: 2-story Rune/Magic Store, Sword Shop, Shield Shop
       placeCityBuilding(14, 14, 8, 6, "town_wall", 18, 19, "slate", 2);
       trySpawnNpc("rune_merchant", originX + 18, originZ + 16);
+      trySpawnNpc("mage_trainer", originX + 16, originZ + 16);
       tryPlace("lantern", originX + 16, originZ + 21);
 
       placeCityBuilding(26, 14, 8, 6, "timber_wall", 30, 19, "tile");
