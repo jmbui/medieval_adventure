@@ -188,6 +188,11 @@ async function bootstrap(): Promise<void> {
     }
     if (payload.events.length > 0) {
       hud.appendEvents(payload.events);
+      for (const evt of payload.events) {
+        if (evt.speakerName && evt.chatText) {
+          renderer.showPlayerChatBubble(evt.speakerName, evt.chatText, evt.chatColor);
+        }
+      }
     }
   });
 

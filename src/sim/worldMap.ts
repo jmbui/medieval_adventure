@@ -24,6 +24,11 @@ export type WorldRegionId =
   | "city"
   | "castle"
   | "port"
+  | "redwatch"
+  | "willowford"
+  | "timberfall"
+  | "saltmere"
+  | "ruins"
   | "river"
   | "coast"
   | "sea"
@@ -88,9 +93,9 @@ export function getChunkRegion(cx: number, cz: number): WorldRegionInfo {
     return { id: "castle", label: "King's Castle" };
   }
 
-  // Capital City (top center)
+  // Highplane (top center main city)
   if ((cz === 1 && cx >= 3 && cx <= 5) || (cz === 2 && cx >= 3 && cx <= 5)) {
-    return { id: "city", label: "Capital City" };
+    return { id: "city", label: "Highplane" };
   }
 
   // Sea (top right) & Royal Port
@@ -103,7 +108,7 @@ export function getChunkRegion(cx: number, cz: number): WorldRegionInfo {
   if (cx === 6 && cz <= 2) {
     return { id: "port", label: cz === 2 ? "Royal Port" : "Coastline" };
   }
-  if ((cx === 7 && cz === 3) || (cx === 9 && cz === 4)) {
+  if (cx === 7 && cz === 3) {
     return { id: "coast", label: "Coastline" };
   }
 
@@ -112,22 +117,50 @@ export function getChunkRegion(cx: number, cz: number): WorldRegionInfo {
     return { id: "mine", label: cx === 1 ? "Deep Mine Cave" : "Mine Cave Entrance" };
   }
 
+  // Blightspire Ruins (NW ancient citadel, monsters Lv 10-50)
+  if (cz <= 1 && cx <= 2) {
+    if (cx === 2) {
+      return { id: "ruins", label: "Outer Ruins" };
+    }
+    if (cx === 1) {
+      return { id: "ruins", label: "Fallen Cloister" };
+    }
+    return { id: "ruins", label: "Blightspire Sanctum" };
+  }
+
+  // Redwatch (southern fortified garrison city)
+  if (cx >= 4 && cx <= 5 && cz >= 8 && cz <= 9) {
+    return { id: "redwatch", label: "Redwatch" };
+  }
+
+  // Willowford (riverlands crossroads town)
+  if (cx === 5 && cz >= 3 && cz <= 4) {
+    return { id: "willowford", label: "Willowford" };
+  }
+
+  // Timberfall (frontier logging & mining town south of the Mine Cave)
+  if (cx >= 2 && cx <= 3 && cz >= 6 && cz <= 7) {
+    return { id: "timberfall", label: "Timberfall" };
+  }
+
+  // Saltmere (quiet eastern coastal fishing village)
+  if (cx === 9 && cz >= 4 && cz <= 5) {
+    return { id: "saltmere", label: "Saltmere" };
+  }
+
   // Monster Forest (most of the left half)
   if (cx <= 3 && cz >= 2) {
     return { id: "monster_forest", label: cx === 0 ? "Deep Monster Forest" : "Monster Forest" };
   }
-  if (cx <= 2 && cz <= 1) {
-    return { id: "monster_forest", label: "Northern Woods" };
-  }
 
-  // Starter Town (bottom right)
+  // Millerton (bottom right starter village)
   if (cx >= 7 && cx <= 8 && cz >= 7 && cz <= 8) {
-    return { id: "starter_town", label: "Starter Town" };
+    return { id: "starter_town", label: "Millerton" };
   }
 
-  // Local Farm (just north of Starter Town)
+  // Wayward Farms (just north of Millerton)
   if (cx >= 7 && cx <= 8 && cz >= 5 && cz <= 6) {
-    return { id: "local_farm", label: "Local Farm" };
+    return { id: "local_farm", label: "Wayward Farms" };
   }
 
   // Central valley / river basin
@@ -175,7 +208,7 @@ function isMineCaveRim(gx: number, gz: number): boolean {
  * southern foothills (`z=360`) all the way into the Northern Sea bay.
  */
 function isRiverTile(gx: number, gz: number): boolean {
-  if (gz < 80 || gz > 365) {
+  if (gz < 80 || gz > 322) {
     return false;
   }
   const t = (gz - 80) / 285; // 0 (north in/at sea) -> 1 (south headwaters)
@@ -232,13 +265,17 @@ function nearCurvedSegment(
  * Starter Town, Local Farm, Capital City, Royal Port, Monster Forest, and Mine.
  */
 function isPrimaryRoadTile(gx: number, gz: number): boolean {
-  // 1. North road: starts outside Starter Town's north edge (299, 326) -> Local Farm
-  if (nearCurvedSegment(gx, gz, 299, 326, 304, 224, 9, 2.0, 0.4, 1.6)) {
+  // 1. North road: exits Millerton (299, 326) -> curves to Wayward Farms avenue (316, 286)
+  if (nearCurvedSegment(gx, gz, 299, 326, 316, 286, 5, 1.2, 0.3, 1.6)) {
+    return true;
+  }
+  // Straight central walking path through Wayward Farms (separates wheat/mill on west from coop/pasture on east)
+  if (Math.abs(gx - 316) <= 1 && gz >= 216 && gz <= 288) {
     return true;
   }
 
-  // 2. Local Farm -> NW winding road -> Capital City south gate (180, 112)
-  if (nearCurvedSegment(gx, gz, 304, 224, 180, 112, 13, 2.2, 1.1, 1.7)) {
+  // 2. Wayward Farms -> NW winding road -> Capital City south gate (180, 112)
+  if (nearCurvedSegment(gx, gz, 316, 216, 180, 112, 13, 2.2, 1.1, 1.7)) {
     return true;
   }
 
@@ -268,6 +305,40 @@ function isPrimaryRoadTile(gx: number, gz: number): boolean {
     return true;
   }
 
+  // 7. Highplane west gate -> Broken causeway -> Blightspire Outer Ruins courtyard
+  if (nearCurvedSegment(gx, gz, 128, 88, 98, 60, 6, 1.4, 0.4, 1.65)) {
+    return true;
+  }
+  if (nearCurvedSegment(gx, gz, 98, 60, 22, 58, 7, 1.6, -0.5, 1.55)) {
+    return true;
+  }
+
+  // 8. Millerton west edge -> Redwatch east gate
+  if (nearCurvedSegment(gx, gz, 280, 340, 232, 344, 6, 1.3, 0.5, 1.65)) {
+    return true;
+  }
+
+  // 9. Redwatch north gate -> Willowford -> Highplane south road
+  if (nearCurvedSegment(gx, gz, 200, 324, 218, 160, 12, 2.0, -0.3, 1.6)) {
+    return true;
+  }
+  if (nearCurvedSegment(gx, gz, 218, 160, 180, 112, 6, 1.2, 0.7, 1.6)) {
+    return true;
+  }
+
+  // 10. Redwatch west gate -> Timberfall -> Mine Cave south trail
+  if (nearCurvedSegment(gx, gz, 168, 344, 128, 284, 8, 1.4, 0.2, 1.6)) {
+    return true;
+  }
+  if (nearCurvedSegment(gx, gz, 128, 284, 116, 204, 7, 1.3, -0.4, 1.55)) {
+    return true;
+  }
+
+  // 11. Wayward Farms east edge -> Saltmere coastal village
+  if (nearCurvedSegment(gx, gz, 348, 218, 378, 202, 5, 1.2, 0.3, 1.55)) {
+    return true;
+  }
+
   return false;
 }
 
@@ -282,8 +353,8 @@ function isCapitalStone(gx: number, gz: number): boolean {
     const isSquare = Math.hypot(gx - 180, gz - 80) <= 16;
     return isBorder || isGrid || isSquare;
   }
-  // King's Castle keep (x: 158..236, z: 2..44)
-  if (gx >= 158 && gx <= 236 && gz >= 2 && gz <= 44) {
+  // King's Castle keep (x: 158..236, z: 2..48, meeting Highplane's north wall at z=48)
+  if (gx >= 158 && gx <= 236 && gz >= 2 && gz <= 48) {
     return true;
   }
   return false;
@@ -360,16 +431,7 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         elevation = 0.03;
       } else if (isCapitalStone(gx, gz)) {
         terrain = "stone";
-        elevation = gz <= 44 ? 0.18 : 0.04;
-        // Thin outer castle wall leaving southern gate open
-        const isCastleOuterWall =
-          gz >= 2 &&
-          gz <= 44 &&
-          (gx === 158 || gx === 236 || gz === 2 || (gz === 44 && Math.abs(gx - 180) > 3));
-        if (isCastleOuterWall) {
-          walkable = false;
-          elevation = 0.65;
-        }
+        elevation = gz <= 47 ? 0.18 : 0.04;
       } else if (
         // Royal Port wooden pier extending across the river estuary into the Northern Sea
         gx >= 278 &&
@@ -391,7 +453,7 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
                 ? 0.03
                 : 0.02;
       } else if (
-        // Grain Mill stone courtyard in Local Farm (7, 5)
+        // Grain Mill stone courtyard in Wayward Farms (7, 5), west of the walking path
         cx === 7 &&
         cz === 5 &&
         lx >= 15 &&
@@ -402,11 +464,30 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         terrain = "stone";
         elevation = 0.03;
       } else if (
-        // Chicken Coop floor inside fenced yard in Local Farm (8, 6)
+        // Short dirt spur connecting the Grain Mill courtyard to the main farm lane
+        cx === 7 &&
+        cz === 5 &&
+        lx >= 22 &&
+        lx <= 35 &&
+        lz >= 17 &&
+        lz <= 19
+      ) {
+        terrain = "dirt";
+        elevation = 0.02;
+      } else if (
+        // Short dirt spurs connecting the Wheat Field, Chicken Coop, and Cow Pasture gates to the main lane
+        (cx === 7 && cz === 6 && lx >= 29 && lx <= 35 && lz >= 18 && lz <= 19) ||
+        (cx === 8 && cz === 6 && lx >= 0 && lx <= 3 && lz >= 17 && lz <= 18) ||
+        (cx === 8 && cz === 5 && lx >= 0 && lx <= 3 && lz >= 18 && lz <= 19)
+      ) {
+        terrain = "dirt";
+        elevation = 0.02;
+      } else if (
+        // Chicken Coop floor inside fenced yard in Wayward Farms (8, 6)
         cx === 8 &&
         cz === 6 &&
-        lx >= 14 &&
-        lx <= 19 &&
+        lx >= 12 &&
+        lx <= 17 &&
         lz >= 10 &&
         lz <= 14
       ) {
@@ -417,12 +498,15 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         cx === 7 &&
         cz === 6 &&
         lx >= 8 &&
-        lx <= 28 &&
+        lx <= 26 &&
         lz >= 10 &&
         lz <= 26 &&
         lz % 2 === 0
       ) {
         terrain = "dirt";
+        elevation = 0.02;
+      } else if (region.id === "local_farm") {
+        // Keep Wayward Farms ground level for clean fences, wheat rows, and coop walls.
         elevation = 0.02;
       } else if (region.id === "starter_town") {
         // Keep Starter Town ground flat for clean buildings, walls, and walkways.
@@ -436,6 +520,33 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       } else if (region.id === "port" && cz === 2) {
         // Flatten Royal Port quay to meet the wooden pier cleanly.
         elevation = 0.05;
+      } else if (region.id === "redwatch") {
+        // Keep Redwatch garrison city flat with stone plazas inside the outer wall.
+        elevation = 0.04;
+        if (gx >= 166 && gx <= 232 && gz >= 324 && gz <= 388) {
+          const isPlaza = Math.hypot(gx - 200, gz - 354) <= 13;
+          const isMainRoad = Math.abs(gx - 200) <= 2 || Math.abs(gz - 344) <= 2;
+          if (isPlaza || isMainRoad) {
+            terrain = "stone";
+          }
+        }
+      } else if (region.id === "willowford") {
+        elevation = 0.03;
+      } else if (region.id === "timberfall") {
+        elevation = 0.03;
+      } else if (region.id === "saltmere") {
+        elevation = 0.03;
+      } else if (region.id === "ruins") {
+        elevation = 0.05;
+        // Scattered mossy stone ruin courtyards
+        const ruinHash = ((gx * 374761393) ^ (gz * 668265263)) >>> 0;
+        const nearCourtyard =
+          (cx === 2 && cz === 1 && lx >= 10 && lx <= 30 && lz >= 10 && lz <= 30) ||
+          (cx === 1 && lx >= 8 && lx <= 32 && lz >= 8 && lz <= 32) ||
+          (cx === 0 && lx >= 8 && lx <= 32 && lz >= 8 && lz <= 32);
+        if (nearCourtyard && ruinHash % 100 < 52) {
+          terrain = "stone";
+        }
       }
 
       tiles.push({ x: gx, z: gz, terrain, elevation, walkable });
@@ -707,76 +818,83 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         tryPlace("pine_tree", originX + 4 + Math.floor(rng() * 8), originZ + 4 + Math.floor(rng() * 28));
       }
     } else if (cx === 7 && cz === 6) {
-      // Fenced Wheat Field with pickable golden wheat rows
-      placeFenceRect(6, 8, 30, 28, [
-        [18, 8],
-        [19, 8],
-        [30, 18],
-        [30, 19]
+      // Fenced Wheat Field on the WEST side of the Wayward Farms walking path
+      placeFenceRect(6, 8, 28, 28, [
+        [16, 8],
+        [17, 8],
+        [28, 18],
+        [28, 19]
       ]);
+      tryPlace("hay_bale", originX + 8, originZ + 7);
       tryPlace("hay_bale", originX + 9, originZ + 7);
-      tryPlace("hay_bale", originX + 10, originZ + 7);
-      tryPlace("hay_bale", originX + 27, originZ + 7);
+      tryPlace("hay_bale", originX + 25, originZ + 7);
       tryPlace("crate", originX + 21, originZ + 7);
       for (let lz = 10; lz <= 26; lz += 2) {
-        for (let lx = 8; lx <= 28; lx += 2) {
+        for (let lx = 8; lx <= 26; lx += 2) {
           tryPlace("wheat", originX + lx, originZ + lz);
         }
       }
+      // Area-specific low-level pests nibbling near the wheat field edges
+      trySpawnNpc("field_mouse", originX + 29, originZ + 12);
+      trySpawnNpc("field_mouse", originX + 29, originZ + 24);
+      trySpawnNpc("field_mouse", originX + 12, originZ + 29);
     } else if (cx === 8 && cz === 6) {
-      // Chicken Coop & Fenced-in Yard
-      placeFenceRect(6, 8, 28, 26, [
-        [6, 17],
-        [6, 18],
-        [17, 26]
+      // Chicken Coop & Fenced-in Yard on the EAST side of the Wayward Farms walking path
+      placeFenceRect(4, 8, 26, 26, [
+        [4, 17],
+        [4, 18],
+        [15, 26]
       ]);
-      tryPlace("hay_bale", originX + 12, originZ + 12);
-      tryPlace("crate", originX + 21, originZ + 12);
-      tryPlace("barrel", originX + 21, originZ + 13);
+      tryPlace("hay_bale", originX + 10, originZ + 12);
+      tryPlace("crate", originX + 19, originZ + 12);
+      tryPlace("barrel", originX + 19, originZ + 13);
       // Standalone compact timber Chicken Coop inside the yard
-      for (let lx = 14; lx <= 19; lx++) {
+      for (let lx = 12; lx <= 17; lx++) {
         tryPlace("timber_wall", originX + lx, originZ + 10);
-        if (lx !== 16) tryPlace("timber_wall", originX + lx, originZ + 14);
+        if (lx !== 14) tryPlace("timber_wall", originX + lx, originZ + 14);
       }
       for (let lz = 11; lz <= 13; lz++) {
-        tryPlace("timber_wall", originX + 14, originZ + lz);
-        tryPlace("timber_wall", originX + 19, originZ + lz);
+        tryPlace("timber_wall", originX + 12, originZ + lz);
+        tryPlace("timber_wall", originX + 17, originZ + lz);
       }
       roofs.push({
-        x0: originX + 14,
+        x0: originX + 12,
         z0: originZ + 10,
-        x1: originX + 19,
+        x1: originX + 17,
         z1: originZ + 14,
         style: "thatch",
-        doorX: originX + 16,
+        doorX: originX + 14,
         doorZ: originZ + 14
       });
       for (let i = 0; i < 6; i++) {
         trySpawnNpc(
           "chicken",
-          originX + 9 + Math.floor(rng() * 16),
+          originX + 7 + Math.floor(rng() * 16),
           originZ + 16 + Math.floor(rng() * 8)
         );
       }
     } else if (cx === 8 && cz === 5) {
-      // Fenced Cow Pasture with Cows
-      placeFenceRect(6, 8, 30, 28, [
-        [6, 18],
-        [6, 19],
-        [18, 28],
-        [19, 28]
+      // Fenced Cow Pasture on the EAST side of the Wayward Farms walking path (north of Chicken Coop)
+      placeFenceRect(4, 8, 28, 28, [
+        [4, 18],
+        [4, 19],
+        [16, 28],
+        [17, 28]
       ]);
-      tryPlace("hay_bale", originX + 12, originZ + 11);
-      tryPlace("hay_bale", originX + 13, originZ + 11);
-      tryPlace("hay_bale", originX + 24, originZ + 23);
-      tryPlace("barrel", originX + 10, originZ + 24);
+      tryPlace("hay_bale", originX + 10, originZ + 11);
+      tryPlace("hay_bale", originX + 11, originZ + 11);
+      tryPlace("hay_bale", originX + 22, originZ + 23);
+      tryPlace("barrel", originX + 8, originZ + 24);
       for (let i = 0; i < 6; i++) {
         trySpawnNpc(
           "cow",
-          originX + 9 + Math.floor(rng() * 18),
+          originX + 7 + Math.floor(rng() * 18),
           originZ + 11 + Math.floor(rng() * 14)
         );
       }
+      // Sly foxes prowling outside the pasture and coop perimeter
+      trySpawnNpc("barn_fox", originX + 30, originZ + 16);
+      trySpawnNpc("barn_fox", originX + 14, originZ + 30);
     }
   } else if (region.id === "monster_forest" || region.id === "mine") {
     // Populate Mine Cave floor with tiered ore veins, lanterns, and cave guardians
@@ -830,8 +948,13 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       if (cx === 1) {
         trySpawnNpc("rock_golem", originX + 24, originZ + 18);
         trySpawnNpc("rock_golem", originX + 28, originZ + 24);
+        if (cz === 5) {
+          trySpawnNpc("obsidian_colossus", originX + 24, originZ + 200 - originZ);
+        }
       } else {
         trySpawnNpc("cave_spider", originX + 16, originZ + 16);
+        trySpawnNpc("mine_crawler", originX + 20, originZ + 22);
+        trySpawnNpc("mine_crawler", originX + 28, originZ + 19);
         trySpawnNpc("cave_spider", originX + 24, originZ + 15);
         trySpawnNpc("skeleton", originX + 22, originZ + 22);
       }
@@ -858,34 +981,77 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
                   : "pine_tree";
         tryPlace(tree, gx, gz);
       }
-      const monsterCount = cx <= 1 ? 5 : 3;
+      const monsterCount = cx <= 1 ? 5 : 4;
       for (let i = 0; i < monsterCount; i++) {
         const kind: NpcKind =
           cx === 0
-            ? i === 0
-              ? "hill_giant"
-              : i === 1
-                ? "bear"
-                : i === 2
-                  ? "dark_wizard"
-                  : "skeleton"
-            : cx === 1
+            ? cz <= 1
               ? i === 0
-                ? "dark_wizard"
-                : i % 2 === 0
-                  ? "wolf"
-                  : "bandit"
-              : i === 0
-                ? "bandit"
+                ? "ironback_troll"
                 : i === 1
-                  ? "thug"
+                  ? "swamp_leech"
+                  : "bear"
+              : i === 0
+                ? "hill_giant"
+                : i === 1
+                  ? "bear"
+                  : i === 2
+                    ? "dark_wizard"
+                    : "skeleton"
+            : cx === 1
+              ? cz <= 1
+                ? i === 0
+                  ? "ironback_troll"
+                  : "swamp_leech"
+                : i === 0
+                  ? "dark_wizard"
                   : i % 2 === 0
-                    ? "boar"
+                    ? "wolf"
+                    : "bandit"
+              : i === 0
+                ? "briar_archer"
+                : i === 1
+                  ? "bandit"
+                  : i === 2
+                    ? "thug"
                     : "goblin";
         trySpawnNpc(kind, originX + 6 + Math.floor(rng() * 28), originZ + 6 + Math.floor(rng() * 28));
       }
+      if (cx === 0 && cz === 6) {
+        // Deep Monster Forest repeatable boss arena
+        trySpawnNpc("grimfang_alpha", originX + 22, originZ + 20);
+      }
     }
   } else if (region.id === "castle" || region.id === "city") {
+    // Build Highplane outer ashlar stone city wall with 4 wide road gates & flanking lanterns.
+    if (region.id === "city") {
+      for (let gz = Math.max(48, originZ); gz <= Math.min(112, originZ + size - 1); gz++) {
+        for (let gx = Math.max(128, originX); gx <= Math.min(230, originX + size - 1); gx++) {
+          const onWest = gx === 128;
+          const onEast = gx === 230;
+          const onNorth = gz === 48;
+          const onSouth = gz === 112;
+          if (!onWest && !onEast && !onNorth && !onSouth) continue;
+          const isNorthSouthGate = (onNorth || onSouth) && Math.abs(gx - 180) <= 3;
+          const isWestEastGate = (onWest || onEast) && Math.abs(gz - 88) <= 3;
+          if (isNorthSouthGate || isWestEastGate) continue;
+          tryPlace("town_wall", gx, gz);
+        }
+      }
+      // Gate lanterns flanking each Highplane entrance
+      const gateLanterns: readonly [number, number][] = [
+        [176, 49], [184, 49], // North gate (King's Castle)
+        [176, 111], [184, 111], // South gate (Wayward Farms / Millerton)
+        [129, 84], [129, 92], // West gate (Monster Forest / Mine Cave)
+        [229, 84], [229, 92] // East gate (Royal Port)
+      ];
+      for (const [lx, lz] of gateLanterns) {
+        if (lx >= originX && lx < originX + size && lz >= originZ && lz < originZ + size) {
+          tryPlace("lantern", lx, lz);
+        }
+      }
+    }
+
     const placeCityBuilding = (
       lx0: number,
       lz0: number,
@@ -1128,36 +1294,65 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         tryPlace("town_wall", originX + 22, originZ + lz);
       }
     } else if (cx === 4 && cz === 1) {
-      // Grand Bank (2-story stone vault hall) & North Royal Square (gx: 160..199, gz: 40..79)
-      placeCityBuilding(12, 12, 15, 9, "town_wall", 19, 20, "slate", 2);
-      tryPlace("bank_booth", originX + 16, originZ + 15);
-      tryPlace("bank_booth", originX + 22, originZ + 15);
-      tryPlace("stairs_down", originX + 24, originZ + 14);
-      trySpawnNpc("banker", originX + 19, originZ + 16);
-      tryPlace("lantern", originX + 17, originZ + 22);
-      tryPlace("lantern", originX + 21, originZ + 22);
+      // Grand Bank moved to the WEST side of North Royal Square so the market sits in front of the Castle Gate
+      placeCityBuilding(2, 14, 13, 9, "town_wall", 14, 18, "slate", 2);
+      tryPlace("bank_booth", originX + 5, originZ + 17);
+      tryPlace("bank_booth", originX + 9, originZ + 17);
+      tryPlace("stairs_down", originX + 12, originZ + 16);
+      trySpawnNpc("banker", originX + 7, originZ + 18);
+      tryPlace("lantern", originX + 15, originZ + 16);
+      tryPlace("lantern", originX + 15, originZ + 20);
 
-      // Capital City Grand Bank Vault Basement (enclosed chamber at lx: 2..10, lz: 2..9)
-      placeCityBuilding(2, 2, 9, 8, "town_wall", 3, 7, "slate", 1);
-      tryPlace("stairs_up", originX + 3, originZ + 7);
-      tryPlace("chest", originX + 7, originZ + 4);
-      tryPlace("gold_rock", originX + 8, originZ + 4);
-      tryPlace("silver_rock", originX + 8, originZ + 5);
-      tryPlace("armor_stand", originX + 5, originZ + 4);
-      tryPlace("crate", originX + 5, originZ + 7);
-      tryPlace("barrel", originX + 8, originZ + 7);
-      tryPlace("lantern", originX + 6, originZ + 6);
+      // Highplane Grand Bank Vault Basement (enclosed chamber at lx: 2..10, lz: 25..32, tucked behind the bank)
+      placeCityBuilding(2, 25, 9, 8, "town_wall", 3, 30, "slate", 1);
+      tryPlace("stairs_up", originX + 3, originZ + 30);
+      tryPlace("chest", originX + 7, originZ + 27);
+      tryPlace("gold_rock", originX + 8, originZ + 27);
+      tryPlace("silver_rock", originX + 8, originZ + 28);
+      tryPlace("armor_stand", originX + 5, originZ + 27);
+      tryPlace("crate", originX + 5, originZ + 30);
+      tryPlace("barrel", originX + 8, originZ + 30);
+      tryPlace("lantern", originX + 6, originZ + 29);
+
+      // Royal Promenade between the King's Castle Gate (lz: 8) and the centered Market (lz: 25)
+      for (let lz = 9; lz <= 24; lz++) {
+        for (const lx of [19, 20, 21]) {
+          tryPlace("carpet", originX + lx, originZ + lz);
+        }
+      }
+      // Ceremonial armor stands, gate guards, lanterns, and ornamental cherry trees flanking the avenue
+      tryPlace("armor_stand", originX + 16, originZ + 11);
+      tryPlace("armor_stand", originX + 24, originZ + 11);
+      tryPlace("cherry_tree", originX + 13, originZ + 11);
+      tryPlace("cherry_tree", originX + 27, originZ + 11);
+      tryPlace("lantern", originX + 16, originZ + 14);
+      tryPlace("lantern", originX + 24, originZ + 14);
+      tryPlace("cherry_tree", originX + 27, originZ + 19);
+      tryPlace("lantern", originX + 16, originZ + 22);
+      tryPlace("lantern", originX + 24, originZ + 22);
+      trySpawnNpc("guard", originX + 17, originZ + 10);
+      trySpawnNpc("guard", originX + 23, originZ + 10);
+
+      // Centered Highplane City Market framing Royal Square North Fountain (lx: 13..27, lz: 25..38)
+      tryPlace("market_stall", originX + 15, originZ + 27);
+      tryPlace("market_stall", originX + 25, originZ + 27);
+      tryPlace("market_stall", originX + 15, originZ + 33);
+      tryPlace("market_stall", originX + 25, originZ + 33);
+      tryPlace("crate", originX + 14, originZ + 29);
+      tryPlace("barrel", originX + 26, originZ + 29);
+      tryPlace("barrel", originX + 14, originZ + 35);
+      tryPlace("crate", originX + 26, originZ + 35);
+      trySpawnNpc("citizen", originX + 18, originZ + 30);
+      trySpawnNpc("citizen", originX + 22, originZ + 36);
 
       // Royal Square North Fountain & Lanterns
       tryPlace("well", originX + 20, originZ + 34);
+      tryPlace("lantern", originX + 13, originZ + 25);
+      tryPlace("lantern", originX + 27, originZ + 25);
       tryPlace("lantern", originX + 13, originZ + 32);
       tryPlace("lantern", originX + 27, originZ + 32);
       tryPlace("lantern", originX + 13, originZ + 38);
       tryPlace("lantern", originX + 27, originZ + 38);
-      tryPlace("market_stall", originX + 11, originZ + 35);
-      tryPlace("market_stall", originX + 29, originZ + 35);
-      tryPlace("crate", originX + 12, originZ + 37);
-      tryPlace("barrel", originX + 28, originZ + 37);
       trySpawnNpc("guard", originX + 16, originZ + 35);
       trySpawnNpc("guard", originX + 24, originZ + 35);
     } else if (cx === 4 && cz === 2) {
@@ -1302,6 +1497,7 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       }
       trySpawnNpc("crab", originX + 35, originZ + 20);
       trySpawnNpc("crab", originX + 32, originZ + 24);
+      trySpawnNpc("dock_smuggler", originX + 29, originZ + 30);
     } else {
       // Northern coastline chunks (6, 0) & (6, 1)
       for (let i = 0; i < 16; i++) {
@@ -1313,6 +1509,7 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
         }
       }
       trySpawnNpc("crab", originX + 18, originZ + 22);
+      trySpawnNpc("dock_smuggler", originX + 24, originZ + 18);
     }
   } else if (region.id === "sea" && cz === 2 && (cx === 7 || cx === 8)) {
     // Wooden Royal Port pier runs along gx 278..356, gz 82..89 across the river estuary into the Northern Sea.
@@ -1359,6 +1556,282 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
       tryPlaceWater("ship", 356, 80);
       tryPlaceWater("ship", 357, 92);
     }
+  } else if (
+    region.id === "redwatch" ||
+    region.id === "willowford" ||
+    region.id === "timberfall" ||
+    region.id === "saltmere" ||
+    region.id === "ruins"
+  ) {
+    const placeSettlementBuilding = (
+      lx0: number,
+      lz0: number,
+      w: number,
+      h: number,
+      wallKind: "town_wall" | "timber_wall",
+      doorLx: number,
+      doorLz: number,
+      roofStyle: BuildingRoof["style"],
+      stories: BuildingRoof["stories"] = 1
+    ): void => {
+      for (let dz = 0; dz < h; dz++) {
+        for (let dx = 0; dx < w; dx++) {
+          const isPerimeter = dx === 0 || dz === 0 || dx === w - 1 || dz === h - 1;
+          if (!isPerimeter) continue;
+          const lx = lx0 + dx;
+          const lz = lz0 + dz;
+          if (lx === doorLx && lz === doorLz) continue;
+          tryPlace(wallKind, originX + lx, originZ + lz);
+        }
+      }
+      roofs.push({
+        x0: originX + lx0,
+        z0: originZ + lz0,
+        x1: originX + lx0 + w - 1,
+        z1: originZ + lz0 + h - 1,
+        style: roofStyle,
+        stories,
+        doorX: originX + doorLx,
+        doorZ: originZ + doorLz
+      });
+    };
+
+    if (region.id === "redwatch") {
+      // Fortified ashlar city wall around Redwatch (gx: 166..232, gz: 324..388)
+      for (let gz = Math.max(324, originZ); gz <= Math.min(388, originZ + size - 1); gz++) {
+        for (let gx = Math.max(166, originX); gx <= Math.min(232, originX + size - 1); gx++) {
+          const onWest = gx === 166;
+          const onEast = gx === 232;
+          const onNorth = gz === 324;
+          const onSouth = gz === 388;
+          if (!onWest && !onEast && !onNorth && !onSouth) continue;
+          if (onNorth && Math.abs(gx - 200) <= 3) continue;
+          if ((onWest || onEast) && Math.abs(gz - 344) <= 3) continue;
+          tryPlace("town_wall", gx, gz);
+        }
+      }
+
+      if (cx === 4 && cz === 8) {
+        // Redwatch Bank (stairs_down at global 186, 334)
+        placeSettlementBuilding(16, 12, 13, 9, "town_wall", 22, 20, "slate", 2);
+        tryPlace("bank_booth", originX + 19, originZ + 15);
+        tryPlace("bank_booth", originX + 23, originZ + 15);
+        tryPlace("stairs_down", originX + 26, originZ + 14);
+        trySpawnNpc("banker", originX + 21, originZ + 16);
+        tryPlace("lantern", originX + 20, originZ + 21);
+        tryPlace("lantern", originX + 24, originZ + 21);
+
+        // Redwatch Bank Vault Basement (stairs_up at global 177, 353)
+        placeSettlementBuilding(16, 28, 9, 8, "town_wall", 17, 33, "slate", 1);
+        tryPlace("stairs_up", originX + 17, originZ + 33);
+        tryPlace("chest", originX + 21, originZ + 30);
+        tryPlace("gold_rock", originX + 22, originZ + 30);
+        tryPlace("silver_rock", originX + 22, originZ + 31);
+        tryPlace("armor_stand", originX + 19, originZ + 30);
+        tryPlace("lantern", originX + 20, originZ + 32);
+
+        // Central Market west side & west gate guard
+        tryPlace("market_stall", originX + 34, originZ + 30);
+        tryPlace("market_stall", originX + 34, originZ + 36);
+        tryPlace("lantern", originX + 8, originZ + 20);
+        tryPlace("lantern", originX + 8, originZ + 28);
+        trySpawnNpc("guard", originX + 9, originZ + 24);
+      } else if (cx === 5 && cz === 8) {
+        // Redwatch Garrison Barracks
+        placeSettlementBuilding(12, 12, 13, 9, "town_wall", 18, 20, "slate", 2);
+        tryPlace("armor_stand", originX + 15, originZ + 14);
+        tryPlace("armor_stand", originX + 18, originZ + 14);
+        tryPlace("armor_stand", originX + 21, originZ + 14);
+        tryPlace("chest", originX + 14, originZ + 18);
+        trySpawnNpc("guard", originX + 18, originZ + 17);
+        trySpawnNpc("guard", originX + 20, originZ + 17);
+        tryPlace("lantern", originX + 16, originZ + 21);
+        tryPlace("lantern", originX + 20, originZ + 21);
+
+        // Market east side & central well
+        tryPlace("well", originX + 0, originZ + 34);
+        tryPlace("market_stall", originX + 6, originZ + 30);
+        tryPlace("market_stall", originX + 6, originZ + 36);
+        tryPlace("barrel", originX + 8, originZ + 32);
+        tryPlace("crate", originX + 8, originZ + 34);
+        trySpawnNpc("citizen", originX + 4, originZ + 32);
+        trySpawnNpc("guard", originX + 29, originZ + 24);
+      } else if (cx === 4 && cz === 9) {
+        // The Iron Anchor Tavern (2-story inn)
+        placeSettlementBuilding(14, 8, 12, 9, "timber_wall", 20, 8, "thatch", 2);
+        tryPlace("range", originX + 16, originZ + 14);
+        tryPlace("well", originX + 23, originZ + 14);
+        tryPlace("barrel", originX + 16, originZ + 11);
+        tryPlace("crate", originX + 16, originZ + 12);
+        trySpawnNpc("innkeeper", originX + 20, originZ + 12);
+        tryPlace("lantern", originX + 18, originZ + 7);
+        tryPlace("lantern", originX + 22, originZ + 7);
+        trySpawnNpc("citizen", originX + 28, originZ + 14);
+      } else if (cx === 5 && cz === 9) {
+        // Redwatch Foundry & Armory
+        placeSettlementBuilding(10, 8, 12, 9, "town_wall", 15, 8, "tile", 1);
+        tryPlace("furnace", originX + 18, originZ + 10);
+        tryPlace("anvil", originX + 18, originZ + 13);
+        tryPlace("crate", originX + 12, originZ + 14);
+        tryPlace("barrel", originX + 13, originZ + 14);
+        trySpawnNpc("blacksmith", originX + 15, originZ + 12);
+        trySpawnNpc("armorer", originX + 12, originZ + 11);
+        tryPlace("lantern", originX + 13, originZ + 7);
+        tryPlace("lantern", originX + 17, originZ + 7);
+      }
+    } else if (region.id === "willowford") {
+      if (cz === 3) {
+        // Willowford Inn & General Trader
+        placeSettlementBuilding(8, 14, 11, 8, "timber_wall", 13, 21, "thatch", 2);
+        tryPlace("range", originX + 10, originZ + 17);
+        tryPlace("barrel", originX + 16, originZ + 16);
+        trySpawnNpc("innkeeper", originX + 13, originZ + 18);
+        tryPlace("lantern", originX + 11, originZ + 22);
+        tryPlace("lantern", originX + 15, originZ + 22);
+
+        placeSettlementBuilding(23, 14, 9, 7, "timber_wall", 27, 20, "tile", 1);
+        trySpawnNpc("shopkeeper", originX + 27, originZ + 17);
+        tryPlace("lantern", originX + 25, originZ + 21);
+
+        tryPlace("well", originX + 19, originZ + 26);
+        tryPlace("market_stall", originX + 14, originZ + 28);
+        tryPlace("market_stall", originX + 24, originZ + 28);
+        trySpawnNpc("citizen", originX + 20, originZ + 29);
+        tryPlace("cherry_tree", originX + 8, originZ + 30);
+        tryPlace("oak_tree", originX + 30, originZ + 28);
+      } else {
+        // South Willowford: small chapel, guard post & crossroads lanterns
+        placeSettlementBuilding(10, 12, 10, 8, "town_wall", 15, 12, "slate", 1);
+        tryPlace("altar", originX + 15, originZ + 17);
+        trySpawnNpc("priest", originX + 15, originZ + 15);
+        tryPlace("lantern", originX + 13, originZ + 11);
+        tryPlace("lantern", originX + 17, originZ + 11);
+        tryPlace("chest", originX + 24, originZ + 16);
+        tryPlace("campfire", originX + 25, originZ + 20);
+        trySpawnNpc("guard", originX + 21, originZ + 18);
+        tryPlace("willow_tree", originX + 30, originZ + 22);
+        tryPlace("willow_tree", originX + 8, originZ + 26);
+      }
+    } else if (region.id === "timberfall") {
+      // Palisaded timber wall around Timberfall (gx: 92..148, gz: 252..308)
+      for (let gz = Math.max(252, originZ); gz <= Math.min(308, originZ + size - 1); gz++) {
+        for (let gx = Math.max(92, originX); gx <= Math.min(148, originX + size - 1); gx++) {
+          const onWest = gx === 92;
+          const onEast = gx === 148;
+          const onNorth = gz === 252;
+          const onSouth = gz === 308;
+          if (!onWest && !onEast && !onNorth && !onSouth) continue;
+          if ((onNorth || onSouth) && Math.abs(gx - 116) <= 3) continue;
+          if (onEast && Math.abs(gz - 284) <= 3) continue;
+          tryPlace("timber_wall", gx, gz);
+        }
+      }
+
+      if (cx === 2 && cz === 6) {
+        // Sawmill & lumber yard
+        tryPlace("oak_tree", originX + 18, originZ + 18);
+        tryPlace("willow_tree", originX + 24, originZ + 18);
+        tryPlace("maple_tree", originX + 18, originZ + 24);
+        tryPlace("crate", originX + 22, originZ + 22);
+        tryPlace("barrel", originX + 26, originZ + 22);
+        tryPlace("lantern", originX + 24, originZ + 26);
+        trySpawnNpc("woodsman", originX + 21, originZ + 20);
+      } else if (cx === 3 && cz === 6) {
+        // Outpost Smithy
+        placeSettlementBuilding(8, 16, 10, 8, "timber_wall", 12, 23, "tile", 1);
+        tryPlace("furnace", originX + 15, originZ + 18);
+        tryPlace("anvil", originX + 15, originZ + 21);
+        trySpawnNpc("blacksmith", originX + 12, originZ + 20);
+        trySpawnNpc("miner", originX + 18, originZ + 26);
+        tryPlace("lantern", originX + 10, originZ + 24);
+        tryPlace("lantern", originX + 14, originZ + 24);
+      } else if (cx === 2 && cz === 7) {
+        // Ranger's Lodge & Campfire
+        placeSettlementBuilding(18, 10, 10, 8, "timber_wall", 23, 17, "thatch", 1);
+        trySpawnNpc("fletcher", originX + 22, originZ + 14);
+        tryPlace("chest", originX + 20, originZ + 12);
+        tryPlace("campfire", originX + 23, originZ + 22);
+        trySpawnNpc("guard", originX + 25, originZ + 20);
+        tryPlace("lantern", originX + 21, originZ + 18);
+      } else if (cx === 3 && cz === 7) {
+        // Trader cottage & well
+        placeSettlementBuilding(6, 10, 9, 8, "timber_wall", 10, 17, "thatch", 1);
+        trySpawnNpc("shopkeeper", originX + 10, originZ + 13);
+        tryPlace("well", originX + 18, originZ + 14);
+        tryPlace("market_stall", originX + 14, originZ + 22);
+        tryPlace("crate", originX + 16, originZ + 22);
+        trySpawnNpc("citizen", originX + 18, originZ + 18);
+        tryPlace("lantern", originX + 12, originZ + 18);
+      }
+    } else if (region.id === "saltmere") {
+      if (cz === 4) {
+        // North Saltmere cottages, well & campfire
+        placeSettlementBuilding(10, 18, 8, 7, "timber_wall", 14, 24, "thatch", 1);
+        trySpawnNpc("shopkeeper", originX + 14, originZ + 21);
+        placeSettlementBuilding(22, 18, 8, 7, "timber_wall", 26, 24, "thatch", 1);
+        trySpawnNpc("fisher", originX + 26, originZ + 21);
+        tryPlace("well", originX + 19, originZ + 28);
+        tryPlace("campfire", originX + 19, originZ + 32);
+        tryPlace("lantern", originX + 16, originZ + 26);
+        tryPlace("lantern", originX + 22, originZ + 26);
+      } else {
+        // South Saltmere cottages, storage chest & props
+        placeSettlementBuilding(10, 8, 8, 7, "timber_wall", 14, 8, "thatch", 1);
+        tryPlace("chest", originX + 12, originZ + 12);
+        tryPlace("barrel", originX + 16, originZ + 11);
+        tryPlace("crate", originX + 16, originZ + 12);
+        trySpawnNpc("citizen", originX + 18, originZ + 12);
+        tryPlace("cherry_tree", originX + 26, originZ + 10);
+        tryPlace("lantern", originX + 14, originZ + 17);
+      }
+    } else if (region.id === "ruins") {
+      // Crumbling ashlar ruin walls & pillars with breached doorways
+      const ruinMargin = cx === 2 ? 9 : 7;
+      for (let i = ruinMargin; i <= size - 1 - ruinMargin; i++) {
+        if ((i + cx * 3) % 5 === 0) continue; // deliberate breaches
+        tryPlace("town_wall", originX + i, originZ + ruinMargin);
+        tryPlace("town_wall", originX + i, originZ + size - 1 - ruinMargin);
+        tryPlace("town_wall", originX + ruinMargin, originZ + i);
+        tryPlace("town_wall", originX + size - 1 - ruinMargin, originZ + i);
+      }
+      // Fallen pillars, relics, and guide lanterns
+      tryPlace("rock", originX + 14, originZ + 14);
+      tryPlace("rock", originX + 26, originZ + 14);
+      tryPlace("rock", originX + 14, originZ + 26);
+      tryPlace("rock", originX + 26, originZ + 26);
+      tryPlace("lantern", originX + 16, originZ + 20);
+      tryPlace("lantern", originX + 24, originZ + 20);
+      tryPlace("armor_stand", originX + 20, originZ + 12);
+
+      if (cx === 2) {
+        // Outer Ruins (Monsters Lv 12-18)
+        trySpawnNpc("ruin_cultist", originX + 14, originZ + 18);
+        trySpawnNpc("ruin_cultist", originX + 26, originZ + 22);
+        trySpawnNpc("bone_archer", originX + 18, originZ + 26);
+        trySpawnNpc("bone_archer", originX + 24, originZ + 14);
+        trySpawnNpc("cracked_sentinel", originX + 20, originZ + 20);
+      } else if (cx === 1) {
+        // Fallen Cloister (Monsters Lv 22-32)
+        tryPlace("crate", originX + 12, originZ + 24);
+        tryPlace("barrel", originX + 28, originZ + 24);
+        trySpawnNpc("ruin_wraith", originX + 14, originZ + 16);
+        trySpawnNpc("ruin_wraith", originX + 26, originZ + 24);
+        trySpawnNpc("crypt_knight", originX + 20, originZ + 18);
+        trySpawnNpc("crypt_knight", originX + 16, originZ + 26);
+        trySpawnNpc("ash_warlock", originX + 24, originZ + 14);
+      } else {
+        // Blightspire Sanctum (Monsters Lv 38-50 Boss)
+        tryPlace("altar", originX + 20, originZ + 14);
+        tryPlace("lantern", originX + 17, originZ + 14);
+        tryPlace("lantern", originX + 23, originZ + 14);
+        trySpawnNpc("dread_warden", originX + 14, originZ + 22);
+        trySpawnNpc("rune_golem", originX + 26, originZ + 22);
+        trySpawnNpc("blight_reaver", originX + 20, originZ + 28);
+        if (cz === 1) {
+          trySpawnNpc("malakor_the_undying", originX + 20, originZ + 20);
+        }
+      }
+    }
   } else if (region.id === "wilderness" || region.id === "coast") {
     for (let i = 0; i < 16; i++) {
       const gx = originX + 2 + Math.floor(rng() * 36);
@@ -1371,11 +1844,57 @@ export function generateWorldChunk(cx: number, cz: number, worldSeed = 2032): Gl
     if (region.id === "wilderness") {
       const wRoll = rng();
       const wildKind: NpcKind =
-        wRoll < 0.25 ? "imp" : wRoll < 0.5 ? "boar" : wRoll < 0.72 ? "thug" : wRoll < 0.88 ? "bandit" : "hill_giant";
+        region.label === "Riverlands"
+          ? wRoll < 0.4
+            ? "mud_slime"
+            : wRoll < 0.72
+              ? "swamp_leech"
+              : "boar"
+          : wRoll < 0.25
+            ? "imp"
+            : wRoll < 0.5
+              ? "boar"
+              : wRoll < 0.72
+                ? "thug"
+                : wRoll < 0.88
+                  ? "bandit"
+                  : "ironback_troll";
       trySpawnNpc(wildKind, originX + 18, originZ + 20);
+      if (region.label === "Riverlands") {
+        trySpawnNpc("mud_slime", originX + 26, originZ + 15);
+      }
     } else if (region.id === "coast") {
       trySpawnNpc("crab", originX + 14, originZ + 18);
       trySpawnNpc("crab", originX + 20, originZ + 24);
+    }
+  }
+
+  // Build King's Castle outer ashlar stone wall across every overlapping chunk (touching Highplane's north wall at gz=48).
+  if (
+    originX <= 236 &&
+    originX + size - 1 >= 158 &&
+    originZ <= 48 &&
+    originZ + size - 1 >= 2
+  ) {
+    for (let gz = Math.max(2, originZ); gz <= Math.min(48, originZ + size - 1); gz++) {
+      for (let gx = Math.max(158, originX); gx <= Math.min(236, originX + size - 1); gx++) {
+        const onWest = gx === 158;
+        const onEast = gx === 236;
+        const onNorth = gz === 2;
+        const onSouth = gz === 48;
+        if (!onWest && !onEast && !onNorth && !onSouth) continue;
+        if (onSouth && Math.abs(gx - 180) <= 3) continue;
+        tryPlace("town_wall", gx, gz);
+      }
+    }
+    const castleGateLanterns: readonly [number, number][] = [
+      [176, 47],
+      [184, 47]
+    ];
+    for (const [lx, lz] of castleGateLanterns) {
+      if (lx >= originX && lx < originX + size && lz >= originZ && lz < originZ + size) {
+        tryPlace("lantern", lx, lz);
+      }
     }
   }
 

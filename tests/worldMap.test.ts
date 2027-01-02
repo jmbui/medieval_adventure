@@ -115,7 +115,7 @@ describe("10x10 world map generator", () => {
     assert.equal(snap.player.x, 298);
     assert.equal(snap.player.z, 340);
     assert.equal(snap.chunkKey, "7,8");
-    assert.equal(snap.regionName, "Starter Town");
+    assert.equal(snap.regionName, "Millerton");
 
     // Legacy 0..39 save migrates into chunk (7, 8) -> (18+280, 20+320) = (298, 340)
     const legacy = sim.exportSave();
@@ -130,20 +130,27 @@ describe("10x10 world map generator", () => {
     assert.equal(snap.chunkKey, "7,8");
   });
 
-  it("populates Local Farm with wheat, grain mill, chicken coop, and cow pasture", () => {
+  it("populates Wayward Farms with wheat on the west side and chicken coop/cow pasture on the east side of the road", () => {
     const mill = generateWorldChunk(7, 5, 2032);
     assert.ok(mill.objects.some((o) => o.kind === "grain_mill"), "missing grain_mill");
+    assert.equal(getChunkRegion(7, 5).label, "Wayward Farms");
 
     const field = generateWorldChunk(7, 6, 2032);
-    assert.ok(field.objects.filter((o) => o.kind === "wheat").length >= 20, "missing wheat field");
+    const wheat = field.objects.filter((o) => o.kind === "wheat");
+    assert.ok(wheat.length >= 20, "missing wheat field");
     assert.ok(field.objects.filter((o) => o.kind === "fence").length >= 20, "missing field fence");
+    assert.ok(wheat.every((w) => w.x < 315), "wheat field should sit cleanly west of the walking path");
 
     const coop = generateWorldChunk(8, 6, 2032);
-    assert.ok(coop.npcs.filter((n) => n.kind === "chicken").length >= 4, "missing coop chickens");
+    const chickens = coop.npcs.filter((n) => n.kind === "chicken");
+    assert.ok(chickens.length >= 4, "missing coop chickens");
     assert.equal(coop.roofs?.length, 1, "chicken coop should have a roof");
+    assert.ok(chickens.every((c) => c.x >= 324), "chicken coop should sit cleanly east of the walking path");
 
     const pasture = generateWorldChunk(8, 5, 2032);
-    assert.ok(pasture.npcs.filter((n) => n.kind === "cow").length >= 4, "missing pasture cows");
+    const cows = pasture.npcs.filter((n) => n.kind === "cow");
+    assert.ok(cows.length >= 4, "missing pasture cows");
+    assert.ok(cows.every((c) => c.x >= 324), "cow pasture should sit cleanly east of the walking path");
   });
 
   it("populates Monster Forest and Mine Cave with tiered monsters and cave lanterns", () => {
@@ -269,10 +276,10 @@ describe("10x10 world map generator", () => {
     assert.ok(starterUp, "Starter Town Bank Vault Basement should have stairs_up at (312, 327)");
 
     const grandBankChunk = generateWorldChunk(4, 1, 2032);
-    const grandDown = grandBankChunk.objects.find((o) => o.kind === "stairs_down" && o.x === 184 && o.z === 54);
-    const grandUp = grandBankChunk.objects.find((o) => o.kind === "stairs_up" && o.x === 163 && o.z === 47);
-    assert.ok(grandDown, "Capital City Grand Bank should have stairs_down at (184, 54)");
-    assert.ok(grandUp, "Grand Bank Vault Basement should have stairs_up at (163, 47)");
+    const grandDown = grandBankChunk.objects.find((o) => o.kind === "stairs_down" && o.x === 172 && o.z === 56);
+    const grandUp = grandBankChunk.objects.find((o) => o.kind === "stairs_up" && o.x === 163 && o.z === 70);
+    assert.ok(grandDown, "Highplane Grand Bank should have stairs_down at (172, 56)");
+    assert.ok(grandUp, "Grand Bank Vault Basement should have stairs_up at (163, 70)");
 
     // Verify end-to-end round-trip teleportation for both banks.
     const sim = new GameSimulation(2032, true);
@@ -312,6 +319,91 @@ describe("10x10 world map generator", () => {
     };
 
     verifyRoundTrip("Starter Town Bank", 307, 331, 312, 327, 306, 331);
-    verifyRoundTrip("Capital City Grand Bank", 184, 54, 163, 47, 183, 54);
+    verifyRoundTrip("Highplane Grand Bank", 172, 56, 163, 70, 171, 56);
+  });
+
+  it("surrounds Highplane with an ashlar city wall and keeps all four road gates open", () => {
+    assert.equal(getChunkRegion(4, 1).label, "Highplane");
+    assert.equal(getChunkRegion(3, 2).label, "Highplane");
+
+    const nw = generateWorldChunk(3, 1, 2032);
+    const sw = generateWorldChunk(3, 2, 2032);
+    const nc = generateWorldChunk(4, 1, 2032);
+    const sc = generateWorldChunk(4, 2, 2032);
+    const ne = generateWorldChunk(5, 1, 2032);
+    const se = generateWorldChunk(5, 2, 2032);
+
+    const hasWall = (chunk: ReturnType<typeof generateWorldChunk>, x: number, z: number) =>
+      chunk.objects.some((o) => o.kind === "town_wall" && o.x === x && o.z === z);
+
+    // Perimeter wall segments exist on all four sides
+    assert.ok(hasWall(nw, 128, 48), "NW corner wall missing");
+    assert.ok(hasWall(ne, 230, 48), "NE corner wall missing");
+    assert.ok(hasWall(sw, 128, 112), "SW corner wall missing");
+    assert.ok(hasWall(se, 230, 112), "SE corner wall missing");
+
+    // All four road gates are open (no wall blocking center of each gate)
+    assert.equal(hasWall(nc, 180, 48), false, "North gate should be open");
+    assert.equal(hasWall(sc, 180, 112), false, "South gate should be open");
+    assert.equal(hasWall(sw, 128, 88), false, "West gate should be open");
+    assert.equal(hasWall(se, 230, 88), false, "East gate should be open");
+
+    // King's Castle outer wall with southern gate facing Highplane (including west wall in cx=3)
+    const castleNW = generateWorldChunk(3, 0, 2032);
+    const castleW = generateWorldChunk(4, 0, 2032);
+    const castleE = generateWorldChunk(5, 0, 2032);
+    assert.ok(hasWall(castleNW, 158, 2), "Castle NW corner wall missing");
+    assert.ok(hasWall(castleNW, 158, 20), "Castle west wall missing");
+    assert.ok(hasWall(nw, 158, 48), "Castle SW corner should meet Highplane north wall at (158, 48)");
+    assert.ok(hasWall(castleW, 160, 2), "Castle north wall missing");
+    assert.ok(hasWall(castleE, 236, 2), "Castle NE corner wall missing");
+    assert.ok(hasWall(nc, 160, 48), "Shared Castle/Highplane wall at z=48 missing");
+    assert.equal(hasWall(nc, 180, 48), false, "Shared Castle/Highplane gate should be open");
+
+    // Centered Highplane market frames the Royal Square fountain (z: 65..78)
+    const marketStalls = nc.objects.filter((o) => o.kind === "market_stall");
+    assert.ok(marketStalls.length >= 4, "Highplane market should have stalls framing Royal Square");
+    assert.ok(marketStalls.every((s) => s.z >= 65 && s.z <= 78), "Market stalls should be centered around Royal Square");
+
+    // Decorated royal promenade connects the Castle Gate (z=48) to the market (z=65)
+    const carpets = nc.objects.filter((o) => o.kind === "carpet" && o.x >= 179 && o.x <= 181 && o.z >= 49 && o.z <= 64);
+    assert.ok(carpets.length >= 40, "Royal promenade carpet should run from the castle gate to the market");
+    const promenadeArmor = nc.objects.filter((o) => o.kind === "armor_stand" && o.z === 51);
+    assert.equal(promenadeArmor.length, 2, "Ceremonial armor stands should flank the castle gate approach");
+    const promenadeTrees = nc.objects.filter((o) => o.kind === "cherry_tree" && o.z >= 50 && o.z <= 64);
+    assert.ok(promenadeTrees.length >= 2, "Ornamental cherry trees should decorate the castle promenade");
+  });
+
+  it("populates Banereach expansion regions: Redwatch, Willowford, Timberfall, Saltmere, and Blightspire Ruins", () => {
+    assert.equal(getChunkRegion(4, 8).label, "Redwatch");
+    assert.equal(getChunkRegion(5, 3).label, "Willowford");
+    assert.equal(getChunkRegion(2, 6).label, "Timberfall");
+    assert.equal(getChunkRegion(9, 4).label, "Saltmere");
+    assert.equal(getChunkRegion(2, 1).label, "Outer Ruins");
+    assert.equal(getChunkRegion(1, 0).label, "Fallen Cloister");
+    assert.equal(getChunkRegion(0, 1).label, "Blightspire Sanctum");
+
+    // Redwatch Bank & Vault Basement stairs
+    const rwNW = generateWorldChunk(4, 8, 2032);
+    assert.ok(rwNW.objects.some((o) => o.kind === "stairs_down" && o.x === 186 && o.z === 334), "Redwatch Bank stairs_down missing");
+    assert.ok(rwNW.objects.some((o) => o.kind === "stairs_up" && o.x === 177 && o.z === 353), "Redwatch Vault stairs_up missing");
+    assert.equal(rwNW.objects.some((o) => o.kind === "town_wall" && o.x === 166 && o.z === 344), false, "Redwatch west gate should be open");
+
+    // Timberfall palisade & open east gate
+    const tfSE = generateWorldChunk(3, 7, 2032);
+    assert.equal(tfSE.objects.some((o) => o.kind === "timber_wall" && o.x === 148 && o.z === 284), false, "Timberfall east gate should be open");
+
+    // Saltmere coastal cottages & shopkeeper
+    const smN = generateWorldChunk(9, 4, 2032);
+    assert.ok(smN.npcs.some((n) => n.kind === "fisher"), "Saltmere should have a fisher NPC");
+    assert.ok(smN.npcs.some((n) => n.kind === "shopkeeper"), "Saltmere should have a shopkeeper NPC");
+
+    // Blightspire Ruins monsters & Malakor the Undying boss
+    const outer = generateWorldChunk(2, 1, 2032);
+    assert.ok(outer.npcs.some((n) => n.kind === "ruin_cultist"), "Outer Ruins should spawn ruin_cultist");
+    const cloister = generateWorldChunk(1, 0, 2032);
+    assert.ok(cloister.npcs.some((n) => n.kind === "crypt_knight"), "Fallen Cloister should spawn crypt_knight");
+    const sanctum = generateWorldChunk(0, 1, 2032);
+    assert.ok(sanctum.npcs.some((n) => n.kind === "malakor_the_undying"), "Blightspire Sanctum should spawn Malakor the Undying boss");
   });
 });

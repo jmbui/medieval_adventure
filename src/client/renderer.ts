@@ -8,6 +8,7 @@ import {
   getQuestsForNpc
 } from "../shared/quests.ts";
 import type { ClientCommand } from "../shared/protocol.ts";
+import { CHAT_COLOR_BUBBLE_HEX, type ChatTextColor } from "../shared/social.ts";
 import {
   createSkyDomeMaterial,
   getContactShadowTexture,
@@ -115,6 +116,21 @@ export class GameRenderer {
     startTimeMs: number;
   }[] = [];
   private hitSplatInitialized = false;
+  private readonly chatBubbleGroup = new THREE.Group();
+  private readonly chatBubbles = new Map<
+    string,
+    {
+      speakerName: string;
+      sprite: THREE.Sprite;
+      material: THREE.SpriteMaterial;
+      texture: THREE.CanvasTexture;
+      canvasWidth: number;
+      canvasHeight: number;
+      expiresAtMs: number;
+      startTimeMs: number;
+      isRemote: boolean;
+    }
+  >();
   private lastSeenPlayerHitTick = -10;
   private readonly lastSeenNpcHitTicks = new Map<number, number>();
   private readonly npcVisuals = new Map<number, THREE.Group>();
@@ -301,6 +317,7 @@ export class GameRenderer {
     this.scene.add(this.fireGroup);
     this.scene.add(this.spellCastGroup);
     this.scene.add(this.hitSplatGroup);
+    this.scene.add(this.chatBubbleGroup);
     this.scene.add(this.remotePlayerGroup);
 
     this.setupLighting();
@@ -510,10 +527,11 @@ export class GameRenderer {
     };
 
     // Compute smooth corner elevation (averaged across up to 4 neighboring tiles, locked on buildings).
-    // When bordering water, dip gently below the adjacent water level so banks physically enter the water.
+    // When bordering water, slope gradually below the adjacent water level so banks enter naturally.
     const getCornerElevation = (vx: number, vz: number): number => {
       let sum = 0;
       let count = 0;
+      let waterCount = 0;
       let minWaterElev: number | null = null;
       let lockedElev: number | null = null;
       const adjCoords = [
@@ -531,6 +549,7 @@ export class GameRenderer {
         const adj = tileMap.get(key);
         if (!adj) continue;
         if (adj.terrain === "water") {
+          waterCount += 1;
           minWaterElev = minWaterElev === null ? adj.elevation : Math.min(minWaterElev, adj.elevation);
           continue;
         }
@@ -539,16 +558,23 @@ export class GameRenderer {
       }
       if (lockedElev !== null) return lockedElev;
       if (count === 0) return -0.35;
+      const landAvg = sum / count;
       if (minWaterElev !== null) {
-        // Plunge shoreline vertex slightly under the water surface (water sits at waterElev - 0.10).
-        return minWaterElev - 0.22;
+        // Water surface sits at minWaterElev - 0.10.
+        if (waterCount === 1) {
+          return landAvg * 0.42 + (minWaterElev - 0.14) * 0.58;
+        }
+        if (waterCount === 2) {
+          return minWaterElev - 0.18;
+        }
+        return minWaterElev - 0.24;
       }
-      return sum / count;
+      return landAvg;
     };
 
     // Compute smooth corner vertex color blended across adjacent non-water tiles,
     // tinting water-adjacent banks toward soft damp sand for organic shorelines.
-    const shoreTint = new THREE.Color(0x9b8a64);
+    const shoreTint = new THREE.Color(0x9e8c66);
     const getCornerColor = (vx: number, vz: number, fallbackHex: number): [number, number, number] => {
       let r = 0;
       let g = 0;
@@ -582,7 +608,7 @@ export class GameRenderer {
       let cg = g / count;
       let cb = b / count;
       if (waterCount > 0) {
-        const blend = Math.min(0.58, 0.28 + waterCount * 0.12);
+        const blend = Math.min(0.62, 0.26 + waterCount * 0.13);
         cr = cr * (1 - blend) + shoreTint.r * blend;
         cg = cg * (1 - blend) + shoreTint.g * blend;
         cb = cb * (1 - blend) + shoreTint.b * blend;
@@ -590,8 +616,8 @@ export class GameRenderer {
       return [cr, cg, cb];
     };
 
-    // Also smooth each land tile's shoreline corners inward slightly (organic coastline curve)
-    // whenever a corner touches water on one or two sides (not inside building footprints).
+    // Smooth shoreline contour displacement: rounds convex corners inward, keeps concave bends flush,
+    // and adds gentle deterministic undulation along straight banks (never moves building footprints).
     const getShorelineOffset = (vx: number, vz: number): [number, number] => {
       const adjCoords: [number, number][] = [
         [vx - 0.5, vz - 0.5],
@@ -599,7 +625,7 @@ export class GameRenderer {
         [vx - 0.5, vz + 0.5],
         [vx + 0.5, vz + 0.5]
       ];
-      let hasWater = false;
+      let waterCount = 0;
       let ox = 0;
       let oz = 0;
       for (const [tx, tz] of adjCoords) {
@@ -608,16 +634,52 @@ export class GameRenderer {
         const adj = tileMap.get(key);
         if (!adj) continue;
         if (adj.terrain === "water") {
-          hasWater = true;
-          ox -= (tx - vx);
-          oz -= (tz - vz);
+          waterCount += 1;
+          ox -= tx - vx;
+          oz -= tz - vz;
         }
       }
-      if (!hasWater) return [0, 0];
+      if (waterCount === 0) return [0, 0];
       const len = Math.hypot(ox, oz);
       if (len < 0.001) return [0, 0];
-      const pull = 0.22;
+      const ix = Math.round(vx * 2);
+      const iz = Math.round(vz * 2);
+      const h = ((ix * 374761393) ^ (iz * 668265263)) >>> 0;
+      const wave = ((h % 100) / 100 - 0.5) * 0.14;
+      const pull =
+        waterCount === 1
+          ? 0.05 + wave * 0.4
+          : waterCount === 2
+            ? 0.19 + wave
+            : 0.40 + wave * 0.3;
       return [(ox / len) * pull, (oz / len) * pull];
+    };
+
+    // Vertex-shared water corner expansion so adjacent water tiles never overlap coplanarly,
+    // while outer edges still tuck seamlessly underneath sloped shoreline banks.
+    const getWaterCornerPos = (vx: number, vz: number): [number, number] => {
+      const adjCoords: [number, number][] = [
+        [vx - 0.5, vz - 0.5],
+        [vx + 0.5, vz - 0.5],
+        [vx - 0.5, vz + 0.5],
+        [vx + 0.5, vz + 0.5]
+      ];
+      let ox = 0;
+      let oz = 0;
+      let landCount = 0;
+      for (const [tx, tz] of adjCoords) {
+        const adj = tileMap.get(`${tx},${tz}`);
+        if (adj && adj.terrain !== "water") {
+          landCount += 1;
+          ox += tx - vx;
+          oz += tz - vz;
+        }
+      }
+      if (landCount === 0) return [vx, vz];
+      const len = Math.hypot(ox, oz);
+      if (len < 0.001) return [vx, vz];
+      const extend = 0.62;
+      return [vx + (ox / len) * extend, vz + (oz / len) * extend];
     };
 
     // Continuous smooth ground heightfield geometry (all non-water, non-bridge tiles).
@@ -651,20 +713,25 @@ export class GameRenderer {
       }
 
       if (tile.terrain === "water") {
-        // Extend water cleanly under sloped shoreline banks with opaque material
-        // so there are zero double-alpha overlap boxes and zero shoreline gaps.
-        const isLand = (tx: number, tz: number): boolean => {
-          const adj = tileMap.get(`${tx},${tz}`);
-          return adj !== undefined && adj.terrain !== "water";
-        };
-        const x0 = tile.x - (isLand(tile.x - 1, tile.z) ? 0.95 : 0.5);
-        const x1 = tile.x + (isLand(tile.x + 1, tile.z) ? 0.95 : 0.5);
-        const z0 = tile.z - (isLand(tile.x, tile.z - 1) ? 0.95 : 0.5);
-        const z1 = tile.z + (isLand(tile.x, tile.z + 1) ? 0.95 : 0.5);
+        // Compute shared vertex-expanded corners so water tiles never overlap coplanarly
+        // while still tucking smoothly beneath sloped shoreline banks.
+        const [wx0, wz0] = getWaterCornerPos(tile.x - 0.5, tile.z - 0.5);
+        const [wx1, wz1] = getWaterCornerPos(tile.x - 0.5, tile.z + 0.5);
+        const [wx2, wz2] = getWaterCornerPos(tile.x + 0.5, tile.z + 0.5);
+        const [wx3, wz3] = getWaterCornerPos(tile.x + 0.5, tile.z - 0.5);
         const wy = tile.elevation - 0.1;
         const by = tile.elevation - 0.44;
-        waterPositions.push(x0, wy, z0, x0, wy, z1, x1, wy, z1, x1, wy, z0);
-        waterUvs.push(x0 * 0.22, z0 * 0.22, x0 * 0.22, z1 * 0.22, x1 * 0.22, z1 * 0.22, x1 * 0.22, z0 * 0.22);
+        waterPositions.push(wx0, wy, wz0, wx1, wy, wz1, wx2, wy, wz2, wx3, wy, wz3);
+        waterUvs.push(
+          wx0 * 0.22,
+          wz0 * 0.22,
+          wx1 * 0.22,
+          wz1 * 0.22,
+          wx2 * 0.22,
+          wz2 * 0.22,
+          wx3 * 0.22,
+          wz3 * 0.22
+        );
         waterIndices.push(
           waterVert,
           waterVert + 1,
@@ -675,7 +742,7 @@ export class GameRenderer {
         );
         waterVert += 4;
 
-        bedPositions.push(x0, by, z0, x0, by, z1, x1, by, z1, x1, by, z0);
+        bedPositions.push(wx0, by, wz0, wx1, by, wz1, wx2, by, wz2, wx3, by, wz3);
         bedIndices.push(bedVert, bedVert + 1, bedVert + 2, bedVert, bedVert + 2, bedVert + 3);
         bedVert += 4;
         continue;
@@ -867,14 +934,15 @@ export class GameRenderer {
       if (occupied.has(key) || footprintElevations.has(key)) continue;
 
       const hash = ((tile.x * 73856093) ^ (tile.z * 19349663)) >>> 0;
-      // Place grass tufts on ~32% of open grass tiles.
-      if (hash % 100 < 32) {
+      // Place grass tufts on ~38% of open grass tiles.
+      if (hash % 100 < 38) {
         const ox = (((hash >> 3) % 100) / 100 - 0.5) * 0.7;
         const oz = (((hash >> 7) % 100) / 100 - 0.5) * 0.7;
-        const s = 0.75 + (((hash >> 11) % 60) / 100);
-        dummy.position.set(tile.x + ox, tile.elevation + 0.08 * s, tile.z + oz);
+        const s = 0.78 + (((hash >> 11) % 55) / 100);
+        const hScale = s * (0.85 + (((hash >> 15) % 40) / 100));
+        dummy.position.set(tile.x + ox, tile.elevation - 0.01, tile.z + oz);
         dummy.rotation.set(0, ((hash % 360) / 180) * Math.PI, 0);
-        dummy.scale.set(s, s, s);
+        dummy.scale.set(s, hScale, s);
         dummy.updateMatrix();
         grassMatrices.push(dummy.matrix.clone());
       }
@@ -892,10 +960,11 @@ export class GameRenderer {
     }
 
     if (grassMatrices.length > 0) {
-      const tuftGeo = new THREE.ConeGeometry(0.08, 0.22, 4);
+      const tuftGeo = this.createGrassTuftGeometry();
       const tuftMat = new THREE.MeshStandardMaterial({
-        color: 0x5c9c3c,
-        roughness: 0.92
+        vertexColors: true,
+        roughness: 0.9,
+        side: THREE.DoubleSide
       });
       const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, grassMatrices.length);
       for (let i = 0; i < grassMatrices.length; i++) {
@@ -920,6 +989,85 @@ export class GameRenderer {
       if (flowers.instanceColor) flowers.instanceColor.needsUpdate = true;
       this.worldGroup.add(flowers);
     }
+  }
+
+  /**
+   * Build a merged BufferGeometry representing a single crossed multi-blade grass tuft
+   * with darker roots and sunlit tips, designed for single-draw-call instancing.
+   */
+  private createGrassTuftGeometry(): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+
+    const rootColor = new THREE.Color(0x3a6b22);
+    const midColor = new THREE.Color(0x589836);
+    const tipColor = new THREE.Color(0x7cc14c);
+
+    // 5 blades radiating outward with varied yaw, height, width, and lean.
+    const blades = [
+      { yaw: 0.0, height: 0.28, width: 0.042, lean: 0.075, offset: 0.0 },
+      { yaw: 1.25, height: 0.23, width: 0.038, lean: 0.105, offset: 0.018 },
+      { yaw: 2.52, height: 0.26, width: 0.04, lean: 0.09, offset: 0.015 },
+      { yaw: 3.8, height: 0.2, width: 0.036, lean: 0.115, offset: 0.02 },
+      { yaw: 5.05, height: 0.24, width: 0.038, lean: 0.095, offset: 0.016 }
+    ];
+
+    let vertOffset = 0;
+    for (const blade of blades) {
+      const cos = Math.cos(blade.yaw);
+      const sin = Math.sin(blade.yaw);
+      // Local blade right axis and forward lean axis.
+      const rx = cos;
+      const rz = sin;
+      const fx = -sin;
+      const fz = cos;
+
+      const bx = fx * blade.offset;
+      const bz = fz * blade.offset;
+      const halfBase = blade.width * 0.5;
+      const halfMid = blade.width * 0.34;
+      const midY = blade.height * 0.55;
+      const midLean = blade.lean * 0.38;
+
+      // Base left, base right
+      positions.push(
+        bx - rx * halfBase, 0, bz - rz * halfBase,
+        bx + rx * halfBase, 0, bz + rz * halfBase
+      );
+      colors.push(
+        rootColor.r, rootColor.g, rootColor.b,
+        rootColor.r, rootColor.g, rootColor.b
+      );
+
+      // Mid left, mid right (gentle outward curve)
+      positions.push(
+        bx + fx * midLean - rx * halfMid, midY, bz + fz * midLean - rz * halfMid,
+        bx + fx * midLean + rx * halfMid, midY, bz + fz * midLean + rz * halfMid
+      );
+      colors.push(
+        midColor.r, midColor.g, midColor.b,
+        midColor.r, midColor.g, midColor.b
+      );
+
+      // Tapered tip
+      positions.push(bx + fx * blade.lean, blade.height, bz + fz * blade.lean);
+      colors.push(tipColor.r, tipColor.g, tipColor.b);
+
+      indices.push(
+        vertOffset, vertOffset + 1, vertOffset + 2,
+        vertOffset + 1, vertOffset + 3, vertOffset + 2,
+        vertOffset + 2, vertOffset + 3, vertOffset + 4
+      );
+      vertOffset += 5;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
   }
 
   private floorMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -1634,6 +1782,390 @@ export class GameRenderer {
         eyeColor: 0x1d1a18
       });
       makeHitBox(0.7, 1.5);
+      return group;
+    }
+
+    if (npc.kind === "malakor_the_undying") {
+      const armorMat = new THREE.MeshStandardMaterial({ color: 0x1b1526, roughness: 0.35, metalness: 0.65, flatShading: true });
+      const robeMat = new THREE.MeshStandardMaterial({ color: 0x4a1630, roughness: 0.85 });
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0xc24fff });
+      addContactShadow(1.1);
+      const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.9, 8), robeMat);
+      cloak.position.y = 0.95;
+      cloak.castShadow = true;
+      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 0), armorMat);
+      torso.scale.set(1.12, 1.15, 0.78);
+      torso.position.y = 1.62;
+      torso.castShadow = true;
+      const pauldronGeo = new THREE.OctahedronGeometry(0.28, 0);
+      const pL = new THREE.Mesh(pauldronGeo, armorMat);
+      pL.position.set(-0.68, 2.02, 0);
+      const pR = pL.clone();
+      pR.position.x = 0.68;
+      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32, 0), armorMat);
+      head.position.y = 2.42;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.24, 0.26, 6), glowMat);
+      crown.position.y = 2.74;
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), glowMat);
+      eyeL.position.set(-0.12, 2.44, 0.26);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.12;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.75, 0.2), glowMat);
+      blade.position.set(0.86, 1.68, 0.22);
+      blade.rotation.z = -0.18;
+      group.add(cloak, torso, pL, pR, head, crown, eyeL, eyeR, blade);
+      makeHitBox(1.75, 3.0);
+      return group;
+    }
+
+    if (npc.kind === "ruin_wraith") {
+      const wraithMat = new THREE.MeshStandardMaterial({
+        color: 0x7fd8d0,
+        emissive: 0x1c6e68,
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0.78,
+        roughness: 0.3
+      });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe6ffff });
+      addContactShadow(0.5);
+      const body = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.35, 7), wraithMat);
+      body.position.y = 0.92;
+      const hood = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 6), wraithMat);
+      hood.position.y = 1.62;
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 5, 5), eyeMat);
+      eyeL.position.set(-0.08, 1.64, 0.2);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.08;
+      group.add(body, hood, eyeL, eyeR);
+      makeHitBox(0.9, 1.9);
+      return group;
+    }
+
+    if (npc.kind === "cracked_sentinel" || npc.kind === "rune_golem") {
+      const isRune = npc.kind === "rune_golem";
+      const stoneColor = isRune ? 0x3b4452 : 0x6b6f6a;
+      const accentColor = isRune ? 0x45d1ff : 0x9bd688;
+      const bodyMat = new THREE.MeshStandardMaterial({ color: stoneColor, roughness: 0.85, flatShading: true });
+      const runeMat = new THREE.MeshBasicMaterial({ color: accentColor });
+      const scale = isRune ? 1.15 : 0.92;
+      addContactShadow(0.75 * scale);
+      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.52 * scale, 0), bodyMat);
+      torso.scale.set(1.1, 1.05, 0.82);
+      torso.position.y = 1.18 * scale;
+      torso.castShadow = true;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.16 * scale, 0), runeMat);
+      core.position.set(0, 1.2 * scale, 0.44 * scale);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.42 * scale, 0.36 * scale, 0.38 * scale), bodyMat);
+      head.position.y = 1.85 * scale;
+      head.castShadow = true;
+      const armGeo = new THREE.BoxGeometry(0.26 * scale, 0.95 * scale, 0.28 * scale);
+      const armL = new THREE.Mesh(armGeo, bodyMat);
+      armL.position.set(-0.68 * scale, 1.15 * scale, 0);
+      const armR = armL.clone();
+      armR.position.x = 0.68 * scale;
+      const legGeo = new THREE.BoxGeometry(0.26 * scale, 0.62 * scale, 0.28 * scale);
+      const legL = new THREE.Mesh(legGeo, bodyMat);
+      legL.position.set(-0.24 * scale, 0.31 * scale, 0);
+      const legR = legL.clone();
+      legR.position.x = 0.24 * scale;
+      group.add(torso, core, head, armL, armR, legL, legR);
+      makeHitBox(1.3 * scale, 2.2 * scale);
+      return group;
+    }
+
+    if (
+      npc.kind === "ruin_cultist" ||
+      npc.kind === "bone_archer" ||
+      npc.kind === "crypt_knight" ||
+      npc.kind === "ash_warlock" ||
+      npc.kind === "dread_warden" ||
+      npc.kind === "blight_reaver"
+    ) {
+      const palette: Record<string, { skin: number; shirt: number; pants: number; scale: number; robe?: boolean; bulky?: boolean }> = {
+        ruin_cultist: { skin: 0xd6bfa2, shirt: 0x3b1f3b, pants: 0x241626, scale: 0.96, robe: true },
+        bone_archer: { skin: 0xe2dec9, shirt: 0x5c4c3a, pants: 0x3d352d, scale: 0.95 },
+        crypt_knight: { skin: 0xb8c0be, shirt: 0x454e58, pants: 0x2b323a, scale: 1.08, bulky: true },
+        ash_warlock: { skin: 0xc2a996, shirt: 0x6b281c, pants: 0x2e1714, scale: 1.02, robe: true },
+        dread_warden: { skin: 0x9aa0a8, shirt: 0x252c36, pants: 0x1a1e26, scale: 1.18, bulky: true },
+        blight_reaver: { skin: 0x8f8a96, shirt: 0x3d1c44, pants: 0x201024, scale: 1.24, bulky: true }
+      };
+      const cfg = palette[npc.kind];
+      addMonsterHumanoid({
+        skinColor: cfg.skin,
+        shirtColor: cfg.shirt,
+        pantsColor: cfg.pants,
+        scale: cfg.scale,
+        robe: cfg.robe,
+        bulky: cfg.bulky
+      });
+      return group;
+    }
+
+    if (npc.kind === "obsidian_colossus") {
+      const obsMat = new THREE.MeshStandardMaterial({ color: 0x1e1a24, roughness: 0.45, metalness: 0.35, flatShading: true });
+      const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
+      addContactShadow(1.05);
+      const legGeo = new THREE.DodecahedronGeometry(0.32, 0);
+      const legL = new THREE.Mesh(legGeo, obsMat);
+      legL.scale.set(0.95, 1.55, 0.95);
+      legL.position.set(-0.36, 0.48, 0);
+      legL.castShadow = true;
+      const legR = legL.clone();
+      legR.position.x = 0.36;
+      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.8, 0), obsMat);
+      torso.scale.set(1.12, 0.98, 0.82);
+      torso.position.y = 1.52;
+      torso.castShadow = true;
+      const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), magmaMat);
+      core.position.set(0, 1.52, 0.62);
+      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.38, 0), obsMat);
+      head.position.y = 2.38;
+      head.castShadow = true;
+      const armGeo = new THREE.DodecahedronGeometry(0.3, 0);
+      const armL = new THREE.Mesh(armGeo, obsMat);
+      armL.scale.set(0.9, 2.2, 0.95);
+      armL.position.set(-0.92, 1.42, 0);
+      armL.castShadow = true;
+      const armR = armL.clone();
+      armR.position.x = 0.92;
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.065, 6, 6), magmaMat);
+      eyeL.position.set(-0.14, 2.42, 0.32);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.14;
+      group.add(legL, legR, torso, core, head, armL, armR, eyeL, eyeR);
+      makeHitBox(1.8, 2.9);
+      return group;
+    }
+
+    if (npc.kind === "grimfang_alpha") {
+      const furMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.9 });
+      const maneMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.95 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2c2c });
+      addContactShadow(0.92);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 8), furMat);
+      body.scale.set(0.95, 0.82, 1.6);
+      body.position.set(0, 0.68, 0);
+      body.castShadow = true;
+      const mane = new THREE.Mesh(new THREE.DodecahedronGeometry(0.44, 0), maneMat);
+      mane.scale.set(1.05, 0.95, 0.95);
+      mane.position.set(0, 0.86, 0.44);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), furMat);
+      head.scale.set(0.95, 0.88, 1.15);
+      head.position.set(0, 0.88, 0.84);
+      head.castShadow = true;
+      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.38, 6), maneMat);
+      snout.rotation.x = Math.PI / 2;
+      snout.position.set(0, 0.8, 1.18);
+      const earGeo = new THREE.ConeGeometry(0.09, 0.24, 5);
+      const earL = new THREE.Mesh(earGeo, maneMat);
+      earL.position.set(-0.18, 1.18, 0.78);
+      const earR = earL.clone();
+      earR.position.x = 0.18;
+      const legGeo = new THREE.CylinderGeometry(0.1, 0.075, 0.56, 7);
+      const legs = [
+        [-0.24, 0.28, 0.46],
+        [0.24, 0.28, 0.46],
+        [-0.24, 0.28, -0.46],
+        [0.24, 0.28, -0.46]
+      ].map(([x, y, z]) => {
+        const l = new THREE.Mesh(legGeo, furMat);
+        l.position.set(x, y, z);
+        l.castShadow = true;
+        return l;
+      });
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.55, 6), maneMat);
+      tail.rotation.x = -Math.PI * 0.6;
+      tail.position.set(0, 0.78, -0.82);
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.045, 6, 6), eyeMat);
+      eyeL.position.set(-0.12, 0.94, 1.1);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.12;
+      group.add(body, mane, head, snout, earL, earR, ...legs, tail, eyeL, eyeR);
+      makeHitBox(1.5, 1.5);
+      return group;
+    }
+
+    if (npc.kind === "field_mouse") {
+      const furMat = new THREE.MeshStandardMaterial({ color: 0x8b7e6d, roughness: 0.92 });
+      const earMat = new THREE.MeshStandardMaterial({ color: 0xd9a0a0, roughness: 0.85 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+      addContactShadow(0.28);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 9, 7), furMat);
+      body.scale.set(0.85, 0.75, 1.35);
+      body.position.set(0, 0.14, 0);
+      body.castShadow = true;
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.22, 8), furMat);
+      head.rotation.x = Math.PI / 2;
+      head.position.set(0, 0.14, 0.28);
+      const earL = new THREE.Mesh(new THREE.SphereGeometry(0.06, 7, 6), earMat);
+      earL.scale.set(1, 1, 0.4);
+      earL.position.set(-0.1, 0.24, 0.16);
+      const earR = earL.clone();
+      earR.position.x = 0.1;
+      const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.01, 0.3, 5), earMat);
+      tail.rotation.x = Math.PI * 0.48;
+      tail.position.set(0, 0.1, -0.32);
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.02, 5, 5), eyeMat);
+      eyeL.position.set(-0.055, 0.17, 0.29);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.055;
+      group.add(body, head, earL, earR, tail, eyeL, eyeR);
+      makeHitBox(0.5, 0.45);
+      return group;
+    }
+
+    if (npc.kind === "barn_fox") {
+      const furMat = new THREE.MeshStandardMaterial({ color: 0xc85d22, roughness: 0.88 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf2ece2, roughness: 0.88 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x2c201a, roughness: 0.92 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1a1512 });
+      addContactShadow(0.45);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 7), furMat);
+      body.scale.set(0.85, 0.72, 1.48);
+      body.position.set(0, 0.36, 0);
+      body.castShadow = true;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 9, 7), furMat);
+      head.scale.set(0.92, 0.85, 1.15);
+      head.position.set(0, 0.48, 0.38);
+      const snout = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.2, 6), whiteMat);
+      snout.rotation.x = Math.PI / 2;
+      snout.position.set(0, 0.44, 0.56);
+      const earGeo = new THREE.ConeGeometry(0.055, 0.14, 5);
+      const earL = new THREE.Mesh(earGeo, darkMat);
+      earL.position.set(-0.1, 0.64, 0.34);
+      const earR = earL.clone();
+      earR.position.x = 0.1;
+      const tail = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), furMat);
+      tail.scale.set(0.85, 0.85, 2.0);
+      tail.position.set(0, 0.36, -0.48);
+      const legGeo = new THREE.CylinderGeometry(0.045, 0.036, 0.28, 6);
+      const legs = [
+        [-0.12, 0.14, 0.24],
+        [0.12, 0.14, 0.24],
+        [-0.12, 0.14, -0.24],
+        [0.12, 0.14, -0.24]
+      ].map(([x, y, z]) => {
+        const l = new THREE.Mesh(legGeo, darkMat);
+        l.position.set(x, y, z);
+        l.castShadow = true;
+        return l;
+      });
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 5, 5), eyeMat);
+      eyeL.position.set(-0.065, 0.51, 0.51);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.065;
+      group.add(body, head, snout, earL, earR, tail, ...legs, eyeL, eyeR);
+      makeHitBox(0.75, 0.78);
+      return group;
+    }
+
+    if (npc.kind === "mud_slime") {
+      const slimeMat = new THREE.MeshStandardMaterial({ color: 0x6e5b41, roughness: 0.28, metalness: 0.08 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0x171412 });
+      addContactShadow(0.46);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), slimeMat);
+      body.scale.set(1.1, 0.78, 1.05);
+      body.position.set(0, 0.24, 0);
+      body.castShadow = true;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), slimeMat);
+      dome.position.set(0, 0.44, 0);
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), eyeMat);
+      eyeL.position.set(-0.1, 0.44, 0.22);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.1;
+      group.add(body, dome, eyeL, eyeR);
+      makeHitBox(0.8, 0.7);
+      return group;
+    }
+
+    if (npc.kind === "dock_smuggler") {
+      addContactShadow(0.5);
+      addMonsterHumanoid({
+        skinColor: 0xd9b391,
+        shirtColor: 0x263a52,
+        pantsColor: 0x2a2522,
+        bootColor: 0x453121,
+        eyeColor: 0x1a1512
+      });
+      makeHitBox(0.75, 1.65);
+      return group;
+    }
+
+    if (npc.kind === "briar_archer") {
+      addContactShadow(0.5);
+      addMonsterHumanoid({
+        skinColor: 0xd2ae8b,
+        shirtColor: 0x2f5a32,
+        pantsColor: 0x3b3126,
+        bootColor: 0x3d2a1c,
+        eyeColor: 0x181412
+      });
+      makeHitBox(0.75, 1.65);
+      return group;
+    }
+
+    if (npc.kind === "mine_crawler") {
+      const shellMat = new THREE.MeshStandardMaterial({ color: 0x4f433b, roughness: 0.55, metalness: 0.25, flatShading: true });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffb33b });
+      addContactShadow(0.56);
+      const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), shellMat);
+      body.scale.set(1.1, 0.6, 1.45);
+      body.position.set(0, 0.28, 0);
+      body.castShadow = true;
+      const legGeo = new THREE.CylinderGeometry(0.035, 0.025, 0.44, 5);
+      const legs: THREE.Mesh[] = [];
+      for (const side of [-1, 1]) {
+        for (const z of [-0.26, 0, 0.26]) {
+          const leg = new THREE.Mesh(legGeo, shellMat);
+          leg.position.set(side * 0.42, 0.16, z);
+          leg.rotation.z = side * 0.72;
+          legs.push(leg);
+        }
+      }
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.038, 6, 6), eyeMat);
+      eyeL.position.set(-0.12, 0.34, 0.44);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.12;
+      group.add(body, ...legs, eyeL, eyeR);
+      makeHitBox(0.95, 0.65);
+      return group;
+    }
+
+    if (npc.kind === "swamp_leech") {
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0x355c52, roughness: 0.36, metalness: 0.05 });
+      const finMat = new THREE.MeshStandardMaterial({ color: 0x243e38, roughness: 0.55 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xa6ff70 });
+      addContactShadow(0.56);
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 11, 8), skinMat);
+      body.scale.set(0.95, 1.15, 1.2);
+      body.position.set(0, 0.56, 0);
+      body.castShadow = true;
+      const crest = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.45, 5), finMat);
+      crest.position.set(0, 0.98, -0.1);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 9, 7), skinMat);
+      head.position.set(0, 0.92, 0.28);
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.04, 6, 6), eyeMat);
+      eyeL.position.set(-0.1, 0.96, 0.48);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.1;
+      group.add(body, crest, head, eyeL, eyeR);
+      makeHitBox(0.95, 1.25);
+      return group;
+    }
+
+    if (npc.kind === "ironback_troll") {
+      addContactShadow(0.72);
+      addMonsterHumanoid({
+        scale: 1.28,
+        bulky: true,
+        skinColor: 0x5c7361,
+        shirtColor: 0x4b5359,
+        pantsColor: 0x3d483e,
+        bootColor: 0x2f2d2a,
+        eyeColor: 0xffd24d
+      });
+      makeHitBox(1.15, 2.2);
       return group;
     }
 
@@ -4633,6 +5165,141 @@ export class GameRenderer {
     });
   }
 
+  /**
+   * Displays a fading overhead speech bubble above the matching local or remote player.
+   *
+   * :param speakerName: Display name of the player who spoke.
+   * :param text: Public chat message body to render.
+   */
+  public showPlayerChatBubble(
+    speakerName: string,
+    text: string,
+    chatColor?: ChatTextColor
+  ): void {
+    const cleanText = text.trim().slice(0, 140);
+    if (!cleanText) return;
+
+    const speakerKey = speakerName.trim().toLowerCase();
+    const localName = this.latestSnapshot?.player.name?.trim().toLowerCase();
+    const isLocal = localName !== undefined && speakerKey === localName;
+
+    let isRemote = false;
+    if (!isLocal) {
+      for (const group of this.remotePlayerVisuals.values()) {
+        if (String(group.userData.name ?? "").trim().toLowerCase() === speakerKey) {
+          isRemote = true;
+          break;
+        }
+      }
+      if (!isRemote) {
+        return;
+      }
+    }
+
+    const existing = this.chatBubbles.get(speakerKey);
+    if (existing) {
+      this.chatBubbleGroup.remove(existing.sprite);
+      existing.material.dispose();
+      existing.texture.dispose();
+      this.chatBubbles.delete(speakerKey);
+    }
+
+    // Wrap text into up to 3 lines for compact, readable speech bubbles.
+    const maxLineChars = 28;
+    const words = cleanText.split(/\s+/);
+    const lines: string[] = [];
+    let current = "";
+    for (const word of words) {
+      if (!current) {
+        current = word.slice(0, maxLineChars);
+      } else if (current.length + 1 + word.length <= maxLineChars) {
+        current += ` ${word}`;
+      } else {
+        lines.push(current);
+        current = word.slice(0, maxLineChars);
+        if (lines.length === 2) break;
+      }
+    }
+    if (current && lines.length < 3) {
+      lines.push(current);
+    }
+    if (lines.length === 3 && words.join(" ").length > lines.join(" ").length) {
+      const last = lines[2];
+      lines[2] = last.length > 3 ? `${last.slice(0, -1)}…` : `${last}…`;
+    }
+
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const font = "600 22px system-ui, -apple-system, sans-serif";
+    ctx.font = font;
+    const lineHeight = 28;
+    const padX = 18;
+    const padY = 12;
+    const tailH = 10;
+    const maxTextWidth = Math.max(...lines.map((line) => ctx.measureText(line).width), 48);
+    const boxW = Math.ceil(maxTextWidth + padX * 2);
+    const boxH = Math.ceil(lines.length * lineHeight + padY * 2);
+    canvas.width = Math.max(96, boxW + 8);
+    canvas.height = boxH + tailH + 8;
+
+    const x0 = (canvas.width - boxW) / 2;
+    const y0 = 4;
+    const r = 12;
+    ctx.beginPath();
+    ctx.moveTo(x0 + r, y0);
+    ctx.lineTo(x0 + boxW - r, y0);
+    ctx.quadraticCurveTo(x0 + boxW, y0, x0 + boxW, y0 + r);
+    ctx.lineTo(x0 + boxW, y0 + boxH - r);
+    ctx.quadraticCurveTo(x0 + boxW, y0 + boxH, x0 + boxW - r, y0 + boxH);
+    ctx.lineTo(canvas.width / 2 + 8, y0 + boxH);
+    ctx.lineTo(canvas.width / 2, y0 + boxH + tailH);
+    ctx.lineTo(canvas.width / 2 - 8, y0 + boxH);
+    ctx.lineTo(x0 + r, y0 + boxH);
+    ctx.quadraticCurveTo(x0, y0 + boxH, x0, y0 + boxH - r);
+    ctx.lineTo(x0, y0 + r);
+    ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+    ctx.closePath();
+
+    ctx.fillStyle = "rgba(250, 245, 232, 0.96)";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(122, 108, 86, 0.85)";
+    ctx.stroke();
+
+    ctx.font = font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = chatColor ? CHAT_COLOR_BUBBLE_HEX[chatColor] : "#2d2d2d";
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], canvas.width / 2, y0 + padY + lineHeight * (i + 0.5));
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.renderOrder = 1002;
+
+    const now = performance.now();
+    this.chatBubbleGroup.add(sprite);
+    this.chatBubbles.set(speakerKey, {
+      speakerName,
+      sprite,
+      material,
+      texture,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      startTimeMs: now,
+      expiresAtMs: now + 4500,
+      isRemote
+    });
+  }
+
   private syncRemotePlayers(others: readonly RemotePlayerSnapshot[]): void {
     const aliveIds = new Set(others.map((o) => o.id));
     for (const [id, mesh] of this.remotePlayerVisuals) {
@@ -5152,6 +5819,52 @@ export class GameRenderer {
         const popScale = t < 0.14 ? 0.62 + (t / 0.14) * 0.46 : t < 0.28 ? 1.08 - ((t - 0.14) / 0.14) * 0.12 : 0.96;
         splat.sprite.scale.set(0.5 * popScale, 0.5 * popScale, 1);
         splat.material.opacity = t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
+      }
+
+      // Anchor, fade out, and dispose overhead player chat bubbles.
+      for (const [speakerKey, bubble] of this.chatBubbles) {
+        const remaining = bubble.expiresAtMs - now;
+        if (remaining <= 0) {
+          this.chatBubbleGroup.remove(bubble.sprite);
+          bubble.material.dispose();
+          bubble.texture.dispose();
+          this.chatBubbles.delete(speakerKey);
+          continue;
+        }
+        let anchorPos: THREE.Vector3 | null = null;
+        if (!bubble.isRemote) {
+          anchorPos = this.playerGroup.position;
+        } else {
+          for (const group of this.remotePlayerVisuals.values()) {
+            if (String(group.userData.name ?? "").trim().toLowerCase() === speakerKey) {
+              anchorPos = group.position;
+              break;
+            }
+          }
+        }
+        if (!anchorPos) {
+          this.chatBubbleGroup.remove(bubble.sprite);
+          bubble.material.dispose();
+          bubble.texture.dispose();
+          this.chatBubbles.delete(speakerKey);
+          continue;
+        }
+        const popT = Math.min(1, (now - bubble.startTimeMs) / 140);
+        const yOffset = (bubble.isRemote ? 2.75 : 2.45) + (1 - popT) * -0.14;
+        bubble.sprite.position.set(anchorPos.x, anchorPos.y + yOffset, anchorPos.z);
+
+        // Scale dynamically with camera distance so text stays constant in screen space across zoom levels.
+        const dist = this.camera.position.distanceTo(bubble.sprite.position);
+        const viewportH = Math.max(1, this.renderer.domElement.clientHeight);
+        const worldPerCssPx =
+          (2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / viewportH;
+        const screenScale = 0.55;
+        bubble.sprite.scale.set(
+          bubble.canvasWidth * worldPerCssPx * screenScale,
+          bubble.canvasHeight * worldPerCssPx * screenScale,
+          1
+        );
+        bubble.material.opacity = remaining < 700 ? Math.max(0, remaining / 700) : 1;
       }
 
       // Smoothly interpolate wandering NPCs, hit recoil, death collapse, and idle breathing.

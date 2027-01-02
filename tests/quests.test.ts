@@ -13,8 +13,8 @@ import {
 import { GameSimulation } from "../src/sim/simulation.ts";
 
 describe("Quest definitions and helpers", () => {
-  it("defines all 7 quests with valid NPC givers and reward items", () => {
-    assert.equal(QUEST_IDS.length, 7);
+  it("defines all 13 quests with valid NPC givers and reward items", () => {
+    assert.equal(QUEST_IDS.length, 13);
     for (const id of QUEST_IDS) {
       const def = QUEST_DEFS[id];
       assert.ok(def, `Missing quest def for ${id}`);
@@ -83,6 +83,12 @@ describe("Quest definitions and helpers", () => {
     assert.equal(getQuestsForNpc("librarian")[0]?.id, "missing_grimoire");
     assert.equal(getQuestsForNpc("innkeeper")[0]?.id, "echoes_of_mithril");
     assert.equal(getQuestsForNpc("king")[0]?.id, "crowns_bounty");
+    assert.equal(getQuestsForNpc("woodsman")[0]?.id, "timberfall_lumber_run");
+    assert.equal(getQuestsForNpc("shopkeeper")[0]?.id, "saltmere_tide");
+    assert.equal(getQuestsForNpc("priest")[0]?.id, "willowford_vigil");
+    assert.equal(getQuestsForNpc("armorer")[0]?.id, "redwatch_steel_requisition");
+    assert.equal(getQuestsForNpc("fletcher")[0]?.id, "outer_ruins_purge");
+    assert.equal(getQuestsForNpc("shieldsmith")[0]?.id, "blightspire_reckoning");
   });
 });
 
@@ -191,5 +197,23 @@ describe("Quest simulation lifecycle and persistence", () => {
       snap.player.skills
     );
     assert.deepEqual(missingAmulet, ["Magic 7"]);
+
+    const missingTimberfall = getMissingQuestRequirements(
+      QUEST_DEFS.timberfall_lumber_run,
+      snap.player.skills
+    );
+    assert.deepEqual(missingTimberfall, ["Woodcutting 15"]);
+
+    const missingSaltmere = getMissingQuestRequirements(
+      QUEST_DEFS.saltmere_tide,
+      snap.player.skills
+    );
+    assert.deepEqual(missingSaltmere, ["Fishing 20", "Cooking 20"]);
+
+    const missingRedwatch = getMissingQuestRequirements(
+      QUEST_DEFS.redwatch_steel_requisition,
+      snap.player.skills
+    );
+    assert.deepEqual(missingRedwatch, ["Mining 30", "Smithing 30"]);
   });
 });

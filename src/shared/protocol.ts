@@ -1,3 +1,4 @@
+import type { ChatTextColor } from "./social.ts";
 import type {
   BarItemId,
   EquipmentSlot,
@@ -94,6 +95,10 @@ export type ClientCommand =
   | { readonly type: "eat_item"; readonly slotIndex: number }
   | { readonly type: "drop_item"; readonly slotIndex: number }
   | { readonly type: "chat_say"; readonly message: string }
+  | { readonly type: "add_friend"; readonly name: string }
+  | { readonly type: "remove_friend"; readonly name: string }
+  | { readonly type: "add_ignore"; readonly name: string }
+  | { readonly type: "remove_ignore"; readonly name: string }
   | { readonly type: "set_name"; readonly name: string }
   | { readonly type: "load_save"; readonly save: SavedGameState };
 
@@ -105,6 +110,9 @@ export interface GameEvent {
   readonly category: "info" | "skill" | "warning";
   readonly channel?: "game" | "chat";
   readonly message: string;
+  readonly speakerName?: string;
+  readonly chatText?: string;
+  readonly chatColor?: ChatTextColor;
 }
 
 /**

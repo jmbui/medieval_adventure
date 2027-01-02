@@ -490,7 +490,13 @@ export type QuestId =
   | "awakening_the_amulet"
   | "missing_grimoire"
   | "echoes_of_mithril"
-  | "crowns_bounty";
+  | "crowns_bounty"
+  | "timberfall_lumber_run"
+  | "saltmere_tide"
+  | "willowford_vigil"
+  | "redwatch_steel_requisition"
+  | "outer_ruins_purge"
+  | "blightspire_reckoning";
 
 export type QuestStatus = "not_started" | "in_progress" | "completed";
 
@@ -502,8 +508,28 @@ export interface QuestProgressState {
 export interface DialogueOption {
   readonly id: string;
   readonly label: string;
-  readonly action: "accept_quest" | "complete_quest" | "decline" | "next" | "open_shop" | "close";
+  readonly action:
+    | "accept_quest"
+    | "complete_quest"
+    | "accept_bounty"
+    | "claim_bounty"
+    | "abandon_bounty"
+    | "decline"
+    | "next"
+    | "open_shop"
+    | "close";
   readonly questId?: QuestId;
+}
+
+export interface ActiveBounty {
+  readonly targetKind: NpcKind;
+  readonly targetName: string;
+  readonly regionHint: string;
+  readonly required: number;
+  killed: number;
+  readonly coinReward: number;
+  readonly xpReward: number;
+  readonly tier: 1 | 2 | 3 | 4;
 }
 
 export interface ActiveDialogueState {
@@ -571,6 +597,11 @@ export interface PlayerState {
   toolBelt: Record<ToolBeltSlot, InventorySlot | null>;
   skills: Record<SkillId, SkillState>;
   quests: Partial<Record<QuestId, QuestProgressState>>;
+  activeBounty?: ActiveBounty | null;
+  bountyStreak?: number;
+  bountiesCompleted?: number;
+  friends?: string[];
+  ignoreList?: string[];
 }
 
 export type NpcKind =
@@ -610,7 +641,27 @@ export type NpcKind =
   | "bandit"
   | "dark_wizard"
   | "bear"
-  | "hill_giant";
+  | "hill_giant"
+  | "field_mouse"
+  | "barn_fox"
+  | "mud_slime"
+  | "dock_smuggler"
+  | "briar_archer"
+  | "mine_crawler"
+  | "swamp_leech"
+  | "ironback_troll"
+  | "grimfang_alpha"
+  | "obsidian_colossus"
+  | "ruin_cultist"
+  | "bone_archer"
+  | "cracked_sentinel"
+  | "ruin_wraith"
+  | "crypt_knight"
+  | "ash_warlock"
+  | "dread_warden"
+  | "rune_golem"
+  | "blight_reaver"
+  | "malakor_the_undying";
 
 export interface NpcDrop {
   readonly itemId: ItemId;
@@ -633,6 +684,7 @@ export interface NpcDef {
   readonly defenceLevel?: number;
   readonly respawnTicks?: number;
   readonly drops?: readonly NpcDrop[];
+  readonly isBoss?: boolean;
 }
 
 export interface NpcState {
@@ -695,6 +747,7 @@ export interface GameSnapshot {
   readonly regionName?: string;
   readonly player: PlayerState;
   readonly otherPlayers?: readonly RemotePlayerSnapshot[];
+  readonly onlineFriends?: readonly string[];
   readonly objects: readonly WorldObjectState[];
   readonly fires: readonly FireState[];
   readonly groundItems: readonly GroundItemState[];
@@ -723,5 +776,10 @@ export interface SavedGameState {
   readonly bankUnlocked?: boolean;
   readonly bank?: Partial<Record<ItemId, number>>;
   readonly quests?: Partial<Record<QuestId, QuestProgressState>>;
+  readonly activeBounty?: ActiveBounty | null;
+  readonly bountyStreak?: number;
+  readonly bountiesCompleted?: number;
+  readonly friends?: string[];
+  readonly ignoreList?: string[];
   readonly skills: Record<SkillId, SkillState>;
 }

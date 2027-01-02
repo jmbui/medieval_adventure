@@ -60,12 +60,19 @@ export const QUEST_IDS: readonly QuestId[] = [
   "awakening_the_amulet",
   "missing_grimoire",
   "echoes_of_mithril",
-  "crowns_bounty"
+  "crowns_bounty",
+  "timberfall_lumber_run",
+  "saltmere_tide",
+  "willowford_vigil",
+  "redwatch_steel_requisition",
+  "outer_ruins_purge",
+  "blightspire_reckoning"
 ];
 
 /**
- * Data-driven definitions for all 7 playable quests spanning Starter Town,
- * Capital City, Royal Port, Mine Cave, and King's Castle.
+ * Data-driven definitions for all 13 playable quests spanning Millerton,
+ * Highplane, Royal Port, Mine Cave, King's Castle, Timberfall, Saltmere,
+ * Willowford, Redwatch, and Blightspire Ruins.
  */
 export const QUEST_DEFS: Record<QuestId, QuestDef> = {
   campfire_feast: {
@@ -75,7 +82,7 @@ export const QUEST_DEFS: Record<QuestId, QuestDef> = {
     difficulty: "Beginner",
     giverNpc: "fisher",
     giverName: "Angler Tomas",
-    region: "Starter Town",
+    region: "Millerton",
     summary: "Catch shrimp, hunt chickens, and cook two of each over a campfire or range.",
     startDialogue:
       "Would you be interested in learning more about fishing and cooking? If you catch and cook 2 shrimp and 2 chickens, I'll reward you with trout and coin.",
@@ -113,7 +120,7 @@ export const QUEST_DEFS: Record<QuestId, QuestDef> = {
     difficulty: "Beginner",
     giverNpc: "blacksmith",
     giverName: "Blacksmith Dorin",
-    region: "Starter Town",
+    region: "Millerton",
     summary: "Mine copper and tin ore, smelt bronze bars, and forge any piece of bronze gear.",
     startDialogue:
       "Every adventurer needs sturdy gear. Mine 2 copper and 2 tin ore, smelt 2 bronze bars, and forge any bronze item at my anvil!",
@@ -213,7 +220,7 @@ export const QUEST_DEFS: Record<QuestId, QuestDef> = {
     difficulty: "Medium",
     giverNpc: "rune_merchant",
     giverName: "Archmage Vaelen",
-    region: "Capital City",
+    region: "Highplane",
     summary: "Weave an Enchant spell onto any sapphire, emerald, or ruby amulet.",
     startDialogue:
       "Craft a sapphire, emerald, or ruby amulet and cast an Enchant spell from your Spellbook to awaken it. Return once it hums with power!",
@@ -289,7 +296,7 @@ export const QUEST_DEFS: Record<QuestId, QuestDef> = {
     difficulty: "Medium–Hard",
     giverNpc: "innkeeper",
     giverName: "Barkeep Maren",
-    region: "Capital City",
+    region: "Highplane",
     summary: "Delve into the western Mine Cave and mine two veins of mithril ore.",
     startDialogue:
       "Miners swear there's rich mithril deep inside the western Mine Cave. Mine 2 mithril ore and bring word back to The Golden Flagon!",
@@ -353,6 +360,263 @@ export const QUEST_DEFS: Record<QuestId, QuestDef> = {
     },
     rewardSummary: "350 Atk, 350 Str, 200 Def XP, 250 gp, Steel kite shield",
     recommendedCombat: 25
+  },
+  timberfall_lumber_run: {
+    id: "timberfall_lumber_run",
+    name: "Timberfall Supply Run",
+    tier: 2,
+    difficulty: "Easy–Medium",
+    giverNpc: "woodsman",
+    giverName: "Woodsman Rowan",
+    region: "Timberfall",
+    summary: "Deliver seasoned oak and willow logs to reinforce the palisade outpost at Timberfall.",
+    startDialogue:
+      "Timberfall's palisade takes a beating from the frontier winds. Bring me 4 oak logs and 3 willow logs to keep our timber stores stocked!",
+    inProgressDialogue:
+      "Still short on timber—we need 4 oak logs and 3 willow logs to patch the wall.",
+    completeDialogue:
+      "Fine straight grain! That'll hold the palisade through the season. Take this coin and a couple of iron bars for your trouble.",
+    minSkills: { woodcutting: 15 },
+    objectives: [
+      {
+        id: "deliver_oak_logs",
+        kind: "deliver",
+        label: "Deliver oak logs",
+        itemId: "oak_logs",
+        target: 4,
+        consumeOnTurnIn: true
+      },
+      {
+        id: "deliver_willow_logs",
+        kind: "deliver",
+        label: "Deliver willow logs",
+        itemId: "willow_logs",
+        target: 3,
+        consumeOnTurnIn: true
+      }
+    ],
+    rewards: {
+      coins: 140,
+      xp: { woodcutting: 220, firemaking: 100 },
+      items: [{ itemId: "iron_bar", quantity: 2 }]
+    },
+    rewardSummary: "220 Woodcutting XP, 100 Firemaking XP, 140 gp, 2× Iron bar"
+  },
+  saltmere_tide: {
+    id: "saltmere_tide",
+    name: "Saltmere Tide's Bounty",
+    tier: 2,
+    difficulty: "Easy–Medium",
+    giverNpc: "shopkeeper",
+    giverName: "Merchant Mara",
+    region: "Saltmere",
+    summary: "Catch and cook trout and salmon to stock the coastal village stores at Saltmere.",
+    startDialogue:
+      "The caravans heading to Saltmere run hungry along the east road. Cook 3 trout and 2 salmon, and I'll pay well for the supply run!",
+    inProgressDialogue:
+      "We still need 3 cooked trout and 2 cooked salmon—check the rivers along the way.",
+    completeDialogue:
+      "Fresh and well-seasoned! Here's your pay and a few lobsters saved from the morning tide.",
+    minSkills: { fishing: 20, cooking: 20 },
+    objectives: [
+      {
+        id: "cook_trout",
+        kind: "cook",
+        label: "Cook trout",
+        itemId: "cooked_trout",
+        target: 3
+      },
+      {
+        id: "cook_salmon",
+        kind: "cook",
+        label: "Cook salmon",
+        itemId: "cooked_salmon",
+        target: 2
+      }
+    ],
+    rewards: {
+      coins: 175,
+      xp: { fishing: 220, cooking: 250 },
+      items: [{ itemId: "cooked_lobster", quantity: 4 }]
+    },
+    rewardSummary: "220 Fishing XP, 250 Cooking XP, 175 gp, 4× Cooked lobster"
+  },
+  willowford_vigil: {
+    id: "willowford_vigil",
+    name: "The Willowford Vigil",
+    tier: 2,
+    difficulty: "Medium",
+    giverNpc: "priest",
+    giverName: "Father Alden",
+    region: "Willowford",
+    summary: "Clear mud slimes and swamp leeches creeping along the riverbanks near Willowford.",
+    startDialogue:
+      "A foul dampness clings to the Willowford crossings. Slay 3 mud slimes and 2 swamp leeches in the riverlands so travelers may pass in peace.",
+    inProgressDialogue:
+      "Watch the river marshes—3 mud slimes and 2 swamp leeches must be cleared before the crossing is safe.",
+    completeDialogue:
+      "The road breathes easier thanks to you. May your spirit stay steady—take these blessings and salmon for the journey.",
+    recommendedCombat: 18,
+    objectives: [
+      {
+        id: "kill_mud_slime",
+        kind: "kill",
+        label: "Defeat mud slimes",
+        npcKind: "mud_slime",
+        target: 3
+      },
+      {
+        id: "kill_swamp_leech",
+        kind: "kill",
+        label: "Defeat swamp leeches",
+        npcKind: "swamp_leech",
+        target: 2
+      }
+    ],
+    rewards: {
+      coins: 160,
+      xp: { prayer: 250, defence: 150 },
+      items: [{ itemId: "cooked_salmon", quantity: 3 }]
+    },
+    rewardSummary: "250 Prayer XP, 150 Def XP, 160 gp, 3× Cooked salmon"
+  },
+  redwatch_steel_requisition: {
+    id: "redwatch_steel_requisition",
+    name: "Redwatch Garrison Arms",
+    tier: 2,
+    difficulty: "Medium",
+    giverNpc: "armorer",
+    giverName: "Armorer Halric",
+    region: "Redwatch",
+    summary: "Mine iron and coal, then smelt steel bars for the Redwatch garrison foundry.",
+    startDialogue:
+      "The southern garrison needs fresh steel before the next patrol rotates out. Mine 3 iron ore, 3 coal ore, and smelt 3 steel bars!",
+    inProgressDialogue:
+      "Every bar counts—mine 3 iron ore, 3 coal ore, and smelt 3 steel bars at a furnace.",
+    completeDialogue:
+      "Clean, strong metal! The Redwatch smiths thank you—keep the steel you smelted and take two extra bars from my reserve.",
+    minSkills: { mining: 30, smithing: 30 },
+    objectives: [
+      {
+        id: "mine_iron",
+        kind: "mine",
+        label: "Mine iron ore",
+        itemId: "iron_ore",
+        target: 3
+      },
+      {
+        id: "mine_coal",
+        kind: "mine",
+        label: "Mine coal ore",
+        itemId: "coal_ore",
+        target: 3
+      },
+      {
+        id: "smelt_steel",
+        kind: "smelt",
+        label: "Smelt steel bars",
+        itemId: "steel_bar",
+        target: 3
+      }
+    ],
+    rewards: {
+      coins: 220,
+      xp: { mining: 250, smithing: 300 },
+      items: [{ itemId: "steel_bar", quantity: 2 }]
+    },
+    rewardSummary: "250 Mining XP, 300 Smithing XP, 220 gp, 2× Steel bar"
+  },
+  outer_ruins_purge: {
+    id: "outer_ruins_purge",
+    name: "Shadows of Blightspire",
+    tier: 3,
+    difficulty: "Medium–Hard",
+    giverNpc: "fletcher",
+    giverName: "Ranger Lyra",
+    region: "Blightspire Ruins",
+    summary: "Scout the outer courtyards of Blightspire Ruins and thin the undead garrison.",
+    startDialogue:
+      "Our scouts can barely approach Blightspire's broken causeway. Defeat 2 ruin cultists, 2 bone archers, and 1 cracked sentinel in the outer ruins!",
+    inProgressDialogue:
+      "Head northwest past Highplane to the Blightspire Outer Ruins—clear 2 ruin cultists, 2 bone archers, and 1 cracked sentinel.",
+    completeDialogue:
+      "Sharp work! That clears the causeway for our next patrol. Take these lobsters and gold—you'll need provisions deeper inside.",
+    recommendedCombat: 22,
+    objectives: [
+      {
+        id: "kill_ruin_cultist",
+        kind: "kill",
+        label: "Defeat ruin cultists",
+        npcKind: "ruin_cultist",
+        target: 2
+      },
+      {
+        id: "kill_bone_archer",
+        kind: "kill",
+        label: "Defeat bone archers",
+        npcKind: "bone_archer",
+        target: 2
+      },
+      {
+        id: "kill_cracked_sentinel",
+        kind: "kill",
+        label: "Defeat a cracked sentinel",
+        npcKind: "cracked_sentinel",
+        target: 1
+      }
+    ],
+    rewards: {
+      coins: 280,
+      xp: { ranged: 350, hitpoints: 250 },
+      items: [{ itemId: "cooked_lobster", quantity: 5 }]
+    },
+    rewardSummary: "350 Ranged XP, 250 Hitpoints XP, 280 gp, 5× Cooked lobster"
+  },
+  blightspire_reckoning: {
+    id: "blightspire_reckoning",
+    name: "Reckoning at Blightspire",
+    tier: 3,
+    difficulty: "Hard",
+    giverNpc: "shieldsmith",
+    giverName: "Warden Selene",
+    region: "Blightspire Sanctum",
+    summary: "Breach the Fallen Cloister and Sanctum to vanquish Malakor the Undying.",
+    startDialogue:
+      "The blight spreading from the northwest ruins answers to one master. Slay 2 crypt knights, 1 dread warden, and Malakor the Undying inside the Sanctum!",
+    inProgressDialogue:
+      "Steel yourself—defeat 2 crypt knights in the Fallen Cloister, 1 dread warden in the Sanctum, and Malakor the Undying.",
+    completeDialogue:
+      "Malakor falls, and the realm stands taller for your courage. Accept the Warden's purse, combat honors, and sharks for the road home.",
+    recommendedCombat: 42,
+    objectives: [
+      {
+        id: "kill_crypt_knight",
+        kind: "kill",
+        label: "Defeat crypt knights",
+        npcKind: "crypt_knight",
+        target: 2
+      },
+      {
+        id: "kill_dread_warden",
+        kind: "kill",
+        label: "Defeat a dread warden",
+        npcKind: "dread_warden",
+        target: 1
+      },
+      {
+        id: "kill_malakor",
+        kind: "kill",
+        label: "Defeat Malakor the Undying",
+        npcKind: "malakor_the_undying",
+        target: 1
+      }
+    ],
+    rewards: {
+      coins: 600,
+      xp: { attack: 600, strength: 600, defence: 600, prayer: 400 },
+      items: [{ itemId: "cooked_shark", quantity: 5 }]
+    },
+    rewardSummary: "600 Atk, 600 Str, 600 Def, 400 Prayer XP, 600 gp, 5× Cooked shark"
   }
 };
 

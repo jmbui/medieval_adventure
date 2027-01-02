@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 
 import { TICK_MS } from "../src/shared/data.ts";
 import type { ClientCommand, GameEvent } from "../src/shared/protocol.ts";
-import { parseChatCommand } from "../src/shared/social.ts";
+import { parseChatCommand, type ChatTextColor } from "../src/shared/social.ts";
 import { GameSimulation } from "../src/sim/simulation.ts";
 import { AuthStore, sanitizeUsername } from "./auth.ts";
 import { PlayerStore } from "./store.ts";
@@ -105,16 +105,52 @@ function sendJson(session: ClientSession, data: unknown): void {
   }
 }
 
+function getOnlineFriendsFor(session: ClientSession): string[] {
+  const friends = sharedSim.getFriendsFor(session.id);
+  if (friends.length === 0) return [];
+  const onlineByLower = new Map<string, string>();
+  for (const s of sessions.values()) {
+    if (s.authenticated) {
+      onlineByLower.set(s.name.toLowerCase(), s.name);
+    }
+  }
+  const online: string[] = [];
+  for (const name of friends) {
+    const match = onlineByLower.get(name.toLowerCase());
+    if (match) {
+      online.push(match);
+    }
+  }
+  return online;
+}
+
 /**
  * Broadcast a discrete GameEvent to all connected players.
  */
 function broadcastEvent(
   message: string,
   category: GameEvent["category"] = "info",
-  channel: GameEvent["channel"] = "chat"
+  channel: GameEvent["channel"] = "chat",
+  extra?: {
+    readonly speakerName?: string;
+    readonly chatText?: string;
+    readonly chatColor?: ChatTextColor;
+    readonly filterIgnoredBy?: string;
+  }
 ): void {
   for (const s of sessions.values()) {
-    s.pendingEvents.push({ tick: 0, category, channel, message });
+    if (extra?.filterIgnoredBy && s.authenticated && sharedSim.isIgnoringFor(s.id, extra.filterIgnoredBy)) {
+      continue;
+    }
+    s.pendingEvents.push({
+      tick: 0,
+      category,
+      channel,
+      message,
+      ...(extra?.speakerName ? { speakerName: extra.speakerName } : {}),
+      ...(extra?.chatText ? { chatText: extra.chatText } : {}),
+      ...(extra?.chatColor ? { chatColor: extra.chatColor } : {})
+    });
   }
 }
 
@@ -233,7 +269,10 @@ function handleClientMessage(session: ClientSession, raw: string): void {
       isGuest: false,
       world: initData.world,
       payload: {
-        snapshot: initData.snapshot,
+        snapshot: {
+          ...initData.snapshot,
+          onlineFriends: getOnlineFriendsFor(session)
+        },
         events: [
           {
             tick: initData.snapshot.tick,
@@ -270,7 +309,10 @@ function handleClientMessage(session: ClientSession, raw: string): void {
       isGuest: true,
       world: initData.world,
       payload: {
-        snapshot: initData.snapshot,
+        snapshot: {
+          ...initData.snapshot,
+          onlineFriends: getOnlineFriendsFor(session)
+        },
         events: [
           {
             tick: initData.snapshot.tick,
@@ -317,6 +359,61 @@ function handleClientMessage(session: ClientSession, raw: string): void {
       );
       return;
     }
+    if (parsed.kind === "friends") {
+      const friends = sharedSim.getFriendsFor(session.id);
+      if (friends.length === 0) {
+        sendPrivateEvent(session, "Your friends list is empty.", "info");
+      } else {
+        const onlineSet = new Set(getOnlineFriendsFor(session).map((n) => n.toLowerCase()));
+        const formatted = friends.map((n) => (onlineSet.has(n.toLowerCase()) ? `${n} (online)` : n));
+        sendPrivateEvent(session, `Friends (${friends.length}): ${formatted.join(", ")}`, "info");
+      }
+      return;
+    }
+    if (parsed.kind === "ignores") {
+      sharedSim.enqueueCommandFor(session.id, { type: "chat_say", message: "/ignorelist" });
+      return;
+    }
+    if (parsed.kind === "add_friend") {
+      if (sharedSim.addFriendFor(session.id, parsed.targetName)) {
+        saveSessionState(session, true);
+      }
+      return;
+    }
+    if (parsed.kind === "add_friend_usage") {
+      sendPrivateEvent(session, "Usage: /addfriend <player name>", "warning");
+      return;
+    }
+    if (parsed.kind === "remove_friend") {
+      if (sharedSim.removeFriendFor(session.id, parsed.targetName)) {
+        saveSessionState(session, true);
+      }
+      return;
+    }
+    if (parsed.kind === "remove_friend_usage") {
+      sendPrivateEvent(session, "Usage: /unfriend <player name>", "warning");
+      return;
+    }
+    if (parsed.kind === "add_ignore") {
+      if (sharedSim.addIgnoreFor(session.id, parsed.targetName)) {
+        saveSessionState(session, true);
+      }
+      return;
+    }
+    if (parsed.kind === "add_ignore_usage") {
+      sendPrivateEvent(session, "Usage: /ignore <player name>", "warning");
+      return;
+    }
+    if (parsed.kind === "remove_ignore") {
+      if (sharedSim.removeIgnoreFor(session.id, parsed.targetName)) {
+        saveSessionState(session, true);
+      }
+      return;
+    }
+    if (parsed.kind === "remove_ignore_usage") {
+      sendPrivateEvent(session, "Usage: /unignore <player name>", "warning");
+      return;
+    }
     if (parsed.kind === "trade_usage") {
       sendPrivateEvent(session, "Usage: /trade <player name>", "warning");
       return;
@@ -346,11 +443,45 @@ function handleClientMessage(session: ClientSession, raw: string): void {
         sendPrivateEvent(session, "You can't whisper to yourself.", "warning");
         return;
       }
+      if (sharedSim.isIgnoringFor(target.id, session.name)) {
+        sendPrivateEvent(session, `${target.name} is not accepting messages right now.`, "warning");
+        return;
+      }
       sendPrivateEvent(session, `[To ${target.name}]: ${parsed.body}`, "skill");
       sendPrivateEvent(target, `[From ${session.name}]: ${parsed.body}`, "skill");
       return;
     }
-    broadcastEvent(`${session.name}: ${parsed.body}`);
+    broadcastEvent(`${session.name}: ${parsed.body}`, "info", "chat", {
+      speakerName: session.name,
+      chatText: parsed.body,
+      ...(parsed.color ? { chatColor: parsed.color } : {}),
+      filterIgnoredBy: session.name
+    });
+    return;
+  }
+
+  if (msg.type === "add_friend" && typeof msg.name === "string") {
+    if (sharedSim.addFriendFor(session.id, msg.name)) {
+      saveSessionState(session, true);
+    }
+    return;
+  }
+  if (msg.type === "remove_friend" && typeof msg.name === "string") {
+    if (sharedSim.removeFriendFor(session.id, msg.name)) {
+      saveSessionState(session, true);
+    }
+    return;
+  }
+  if (msg.type === "add_ignore" && typeof msg.name === "string") {
+    if (sharedSim.addIgnoreFor(session.id, msg.name)) {
+      saveSessionState(session, true);
+    }
+    return;
+  }
+  if (msg.type === "remove_ignore" && typeof msg.name === "string") {
+    if (sharedSim.removeIgnoreFor(session.id, msg.name)) {
+      saveSessionState(session, true);
+    }
     return;
   }
 
@@ -590,7 +721,10 @@ setInterval(() => {
       type: "tick",
       world: chunkChanged ? result.world : undefined,
       payload: {
-        snapshot: result.snapshot,
+        snapshot: {
+          ...result.snapshot,
+          onlineFriends: getOnlineFriendsFor(target)
+        },
         events
       }
     });

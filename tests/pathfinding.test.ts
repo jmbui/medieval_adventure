@@ -57,6 +57,27 @@ describe("findPath", () => {
     const path = findPath({ x: 0, z: 0 }, { x: 2, z: 2 }, 5, isWalkable);
     assert.deepEqual(path, []);
   });
+
+  it("finds long-distance routes across open maps well beyond the old BFS range", () => {
+    const isWalkable = makeGrid(120, []);
+    const path = findPath({ x: 10, z: 10 }, { x: 85, z: 70 }, 120, isWalkable);
+    assert.equal(path.length, 75);
+    assert.deepEqual(path[path.length - 1], { x: 85, z: 70 });
+  });
+
+  it("navigates around a long wall barrier using A* octile routing", () => {
+    const blocked: [number, number][] = [];
+    for (let z = 10; z <= 55; z++) {
+      blocked.push([40, z]);
+    }
+    const isWalkable = makeGrid(80, blocked);
+    const path = findPath({ x: 20, z: 30 }, { x: 60, z: 30 }, 80, isWalkable);
+    assert.ok(path.length > 0);
+    assert.deepEqual(path[path.length - 1], { x: 60, z: 30 });
+    for (const step of path) {
+      assert.ok(isWalkable(step.x, step.z));
+    }
+  });
 });
 
 describe("findNearestAdjacentTile", () => {

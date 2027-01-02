@@ -1,3 +1,4 @@
+import { rollBountyContract } from "../shared/bounties.ts";
 import { BAKING_RECIPES, COOKING_RECIPES } from "../shared/cooking.ts";
 import {
   CRAFTING_RECIPES,
@@ -17,6 +18,7 @@ import {
   STARTER_CHUNK,
   TICK_MS,
   WORLD_OBJECT_DEFS,
+  computeCombatLevel,
   computeHpRegenIntervalTicks,
   levelForXp
 } from "../shared/data.ts";
@@ -46,7 +48,12 @@ import {
   isBronzeForgedItem
 } from "../shared/quests.ts";
 import { getItemSellValue, SHOPS } from "../shared/shops.ts";
-import { parseChatCommand } from "../shared/social.ts";
+import {
+  MAX_SOCIAL_LIST_SIZE,
+  normalizePlayerName,
+  parseChatCommand,
+  sanitizeSocialList
+} from "../shared/social.ts";
 import type { ClientCommand, GameEvent, TickPayload } from "../shared/protocol.ts";
 import {
   FORGING_RECIPES,
@@ -291,7 +298,12 @@ export class GameSimulation {
         magic: { xp: 0, level: 1 },
         hitpoints: { xp: 1154, level: 10 }
       },
-      quests: {}
+      quests: {},
+      activeBounty: null,
+      bountyStreak: 0,
+      bountiesCompleted: 0,
+      friends: [],
+      ignoreList: []
     };
   }
 
@@ -387,6 +399,11 @@ export class GameSimulation {
       bankUnlocked: this.player.bankUnlocked,
       bank: { ...this.player.bank },
       quests: this.cloneQuests(this.player.quests),
+      activeBounty: this.player.activeBounty ? { ...this.player.activeBounty } : null,
+      bountyStreak: this.player.bountyStreak ?? 0,
+      bountiesCompleted: this.player.bountiesCompleted ?? 0,
+      friends: [...(this.player.friends ?? [])],
+      ignoreList: [...(this.player.ignoreList ?? [])],
       skills: {
         woodcutting: { ...this.player.skills.woodcutting },
         firemaking: { ...this.player.skills.firemaking },
@@ -443,6 +460,11 @@ export class GameSimulation {
           hitpoints: { ...this.player.skills.hitpoints }
         },
         quests: this.cloneQuests(this.player.quests),
+        activeBounty: this.player.activeBounty ? { ...this.player.activeBounty } : null,
+        bountyStreak: this.player.bountyStreak ?? 0,
+        bountiesCompleted: this.player.bountiesCompleted ?? 0,
+        friends: [...(this.player.friends ?? [])],
+        ignoreList: [...(this.player.ignoreList ?? [])],
         activeDialogue: this.player.activeDialogue
           ? {
               ...this.player.activeDialogue,
@@ -658,6 +680,11 @@ export class GameSimulation {
     this.player.bankUnlocked = Boolean(save.bankUnlocked);
     this.player.bank = this.sanitizeStorageMap(save.bank);
     this.player.quests = this.cloneQuests(save.quests);
+    this.player.activeBounty = save.activeBounty ? { ...save.activeBounty } : null;
+    this.player.bountyStreak = Math.max(0, Math.floor(save.bountyStreak ?? 0));
+    this.player.bountiesCompleted = Math.max(0, Math.floor(save.bountiesCompleted ?? 0));
+    this.player.friends = sanitizeSocialList(save.friends);
+    this.player.ignoreList = sanitizeSocialList(save.ignoreList);
     const maxMana = this.getMaxMana();
     this.player.currentMana =
       save.currentMana !== undefined
@@ -981,6 +1008,138 @@ export class GameSimulation {
       myAccepted: isA ? trade.aAccepted : trade.bAccepted,
       theirAccepted: isA ? trade.bAccepted : trade.aAccepted
     };
+  }
+
+  public getFriendsFor(playerId: string): string[] {
+    const ctx = this.sharedPlayers.get(playerId);
+    return ctx ? [...(ctx.player.friends ?? [])] : [];
+  }
+
+  public isIgnoringFor(playerId: string, senderName: string): boolean {
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!ctx) return false;
+    const key = senderName.trim().toLowerCase();
+    return (ctx.player.ignoreList ?? []).some((n) => n.toLowerCase() === key);
+  }
+
+  public addFriendFor(playerId: string, targetName: string): boolean {
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!ctx) return false;
+    this.loadPlayerContext(ctx);
+    const ok = this.addFriend(targetName);
+    this.savePlayerContext(ctx);
+    return ok;
+  }
+
+  public removeFriendFor(playerId: string, targetName: string): boolean {
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!ctx) return false;
+    this.loadPlayerContext(ctx);
+    const ok = this.removeFriend(targetName);
+    this.savePlayerContext(ctx);
+    return ok;
+  }
+
+  public addIgnoreFor(playerId: string, targetName: string): boolean {
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!ctx) return false;
+    this.loadPlayerContext(ctx);
+    const ok = this.addIgnore(targetName);
+    this.savePlayerContext(ctx);
+    return ok;
+  }
+
+  public removeIgnoreFor(playerId: string, targetName: string): boolean {
+    const ctx = this.sharedPlayers.get(playerId);
+    if (!ctx) return false;
+    this.loadPlayerContext(ctx);
+    const ok = this.removeIgnore(targetName);
+    this.savePlayerContext(ctx);
+    return ok;
+  }
+
+  private addFriend(rawName: string): boolean {
+    const clean = normalizePlayerName(rawName);
+    if (!clean) {
+      this.pushEvent("warning", "Please enter a valid player name.", "chat");
+      return false;
+    }
+    if (clean.toLowerCase() === this.player.name.toLowerCase()) {
+      this.pushEvent("warning", "You can't add yourself as a friend.", "chat");
+      return false;
+    }
+    const friends = this.player.friends ?? (this.player.friends = []);
+    const key = clean.toLowerCase();
+    if (friends.some((n) => n.toLowerCase() === key)) {
+      this.pushEvent("info", `${clean} is already on your friends list.`, "chat");
+      return false;
+    }
+    if (friends.length >= MAX_SOCIAL_LIST_SIZE) {
+      this.pushEvent("warning", `Your friends list is full (max ${MAX_SOCIAL_LIST_SIZE}).`, "chat");
+      return false;
+    }
+    if (this.player.ignoreList) {
+      this.player.ignoreList = this.player.ignoreList.filter((n) => n.toLowerCase() !== key);
+    }
+    friends.push(clean);
+    this.pushEvent("skill", `Added ${clean} to your friends list.`, "chat");
+    return true;
+  }
+
+  private removeFriend(rawName: string): boolean {
+    const clean = normalizePlayerName(rawName);
+    const friends = this.player.friends ?? (this.player.friends = []);
+    const key = clean.toLowerCase();
+    const next = friends.filter((n) => n.toLowerCase() !== key);
+    if (next.length === friends.length) {
+      this.pushEvent("warning", `${clean || rawName} is not on your friends list.`, "chat");
+      return false;
+    }
+    this.player.friends = next;
+    this.pushEvent("info", `Removed ${clean} from your friends list.`, "chat");
+    return true;
+  }
+
+  private addIgnore(rawName: string): boolean {
+    const clean = normalizePlayerName(rawName);
+    if (!clean) {
+      this.pushEvent("warning", "Please enter a valid player name.", "chat");
+      return false;
+    }
+    if (clean.toLowerCase() === this.player.name.toLowerCase()) {
+      this.pushEvent("warning", "You can't ignore yourself.", "chat");
+      return false;
+    }
+    const ignores = this.player.ignoreList ?? (this.player.ignoreList = []);
+    const key = clean.toLowerCase();
+    if (ignores.some((n) => n.toLowerCase() === key)) {
+      this.pushEvent("info", `${clean} is already on your ignore list.`, "chat");
+      return false;
+    }
+    if (ignores.length >= MAX_SOCIAL_LIST_SIZE) {
+      this.pushEvent("warning", `Your ignore list is full (max ${MAX_SOCIAL_LIST_SIZE}).`, "chat");
+      return false;
+    }
+    if (this.player.friends) {
+      this.player.friends = this.player.friends.filter((n) => n.toLowerCase() !== key);
+    }
+    ignores.push(clean);
+    this.pushEvent("info", `Added ${clean} to your ignore list.`, "chat");
+    return true;
+  }
+
+  private removeIgnore(rawName: string): boolean {
+    const clean = normalizePlayerName(rawName);
+    const ignores = this.player.ignoreList ?? (this.player.ignoreList = []);
+    const key = clean.toLowerCase();
+    const next = ignores.filter((n) => n.toLowerCase() !== key);
+    if (next.length === ignores.length) {
+      this.pushEvent("warning", `${clean || rawName} is not on your ignore list.`, "chat");
+      return false;
+    }
+    this.player.ignoreList = next;
+    this.pushEvent("info", `Removed ${clean} from your ignore list.`, "chat");
+    return true;
   }
 
   private pushSharedEvent(
@@ -1947,6 +2106,48 @@ export class GameSimulation {
           this.player.activeDialogue = null;
           break;
         }
+        if (opt.action === "accept_bounty") {
+          if (!this.player.activeBounty) {
+            const cmb = computeCombatLevel(this.player.skills);
+            const contract = rollBountyContract(cmb, this.player.bountyStreak ?? 0);
+            this.player.activeBounty = contract;
+            this.pushEvent(
+              "skill",
+              `Bounty assigned: Defeat ${contract.required}× ${contract.targetName} (${contract.regionHint}).`
+            );
+          }
+          this.player.activeDialogue = null;
+          break;
+        }
+        if (opt.action === "claim_bounty") {
+          const b = this.player.activeBounty;
+          if (b && b.killed >= b.required) {
+            this.player.coins += b.coinReward;
+            this.player.bountyStreak = (this.player.bountyStreak ?? 0) + 1;
+            this.player.bountiesCompleted = (this.player.bountiesCompleted ?? 0) + 1;
+            const splitXp = Math.max(1, Math.round(b.xpReward / 4));
+            this.grantXp("attack", splitXp);
+            this.grantXp("strength", splitXp);
+            this.grantXp("defence", splitXp);
+            this.grantXp("hitpoints", splitXp);
+            this.pushEvent(
+              "skill",
+              `Bounty complete! Earned ${b.coinReward} gp and ${b.xpReward} combat XP (Streak: ${this.player.bountyStreak}).`
+            );
+            this.player.activeBounty = null;
+          }
+          this.player.activeDialogue = null;
+          break;
+        }
+        if (opt.action === "abandon_bounty") {
+          if (this.player.activeBounty) {
+            this.player.activeBounty = null;
+            this.player.bountyStreak = 0;
+            this.pushEvent("warning", "Bounty contract abandoned. Your streak has been reset.");
+          }
+          this.player.activeDialogue = null;
+          break;
+        }
         if (opt.action === "open_shop" && def.shopId) {
           this.player.activeDialogue = null;
           this.player.activeStation = "shop";
@@ -2539,7 +2740,7 @@ export class GameSimulation {
           break;
         }
         if (!this.player.magicUnlocked) {
-          this.pushEvent("warning", "Speak with Mage Alaric at the Arcane Emporium in Capital City to learn Magic first.");
+          this.pushEvent("warning", "Speak with Mage Alaric at the Arcane Emporium in Highplane to learn Magic first.");
           return;
         }
         const spell = SPELL_BY_ID[cmd.spellId];
@@ -2567,7 +2768,7 @@ export class GameSimulation {
         if (!this.player.magicUnlocked) {
           this.pushEvent(
             "warning",
-            "Speak with Mage Alaric at the Arcane Emporium in Capital City to learn Magic first."
+            "Speak with Mage Alaric at the Arcane Emporium in Highplane to learn Magic first."
           );
           return;
         }
@@ -2670,7 +2871,7 @@ export class GameSimulation {
         if (!this.hasRunePouch()) {
           this.pushEvent(
             "warning",
-            "Speak with Mage Alaric at the Arcane Emporium in Capital City to receive a rune pouch first."
+            "Speak with Mage Alaric at the Arcane Emporium in Highplane to receive a rune pouch first."
           );
           return;
         }
@@ -2946,12 +3147,62 @@ export class GameSimulation {
         break;
       }
 
+      case "add_friend": {
+        this.addFriend(cmd.name);
+        break;
+      }
+
+      case "remove_friend": {
+        this.removeFriend(cmd.name);
+        break;
+      }
+
+      case "add_ignore": {
+        this.addIgnore(cmd.name);
+        break;
+      }
+
+      case "remove_ignore": {
+        this.removeIgnore(cmd.name);
+        break;
+      }
+
       case "load_save":
       case "chat_say": {
         if ("message" in cmd) {
           const parsed = parseChatCommand(cmd.message);
           if (parsed.kind === "who") {
             this.pushEvent("info", `Online (1): ${this.player.name} (solo mode)`, "chat");
+          } else if (parsed.kind === "friends") {
+            const list = this.player.friends ?? [];
+            this.pushEvent(
+              "info",
+              list.length > 0 ? `Friends (${list.length}): ${list.join(", ")}` : "Your friends list is empty.",
+              "chat"
+            );
+          } else if (parsed.kind === "ignores") {
+            const list = this.player.ignoreList ?? [];
+            this.pushEvent(
+              "info",
+              list.length > 0 ? `Ignored (${list.length}): ${list.join(", ")}` : "Your ignore list is empty.",
+              "chat"
+            );
+          } else if (parsed.kind === "add_friend") {
+            this.addFriend(parsed.targetName);
+          } else if (parsed.kind === "add_friend_usage") {
+            this.pushEvent("warning", "Usage: /addfriend <player name>", "chat");
+          } else if (parsed.kind === "remove_friend") {
+            this.removeFriend(parsed.targetName);
+          } else if (parsed.kind === "remove_friend_usage") {
+            this.pushEvent("warning", "Usage: /unfriend <player name>", "chat");
+          } else if (parsed.kind === "add_ignore") {
+            this.addIgnore(parsed.targetName);
+          } else if (parsed.kind === "add_ignore_usage") {
+            this.pushEvent("warning", "Usage: /ignore <player name>", "chat");
+          } else if (parsed.kind === "remove_ignore") {
+            this.removeIgnore(parsed.targetName);
+          } else if (parsed.kind === "remove_ignore_usage") {
+            this.pushEvent("warning", "Usage: /unignore <player name>", "chat");
           } else if (parsed.kind === "whisper" || parsed.kind === "whisper_usage") {
             this.pushEvent(
               "warning",
@@ -2965,7 +3216,15 @@ export class GameSimulation {
               "chat"
             );
           } else if (parsed.kind === "say") {
-            this.pushEvent("info", `${this.player.name}: ${parsed.body}`, "chat");
+            this.eventsThisTick.push({
+              tick: this.tick,
+              category: "info",
+              channel: "chat",
+              message: `${this.player.name}: ${parsed.body}`,
+              speakerName: this.player.name,
+              chatText: parsed.body,
+              ...(parsed.color ? { chatColor: parsed.color } : {})
+            });
           }
         }
         break;
@@ -3288,6 +3547,7 @@ export class GameSimulation {
             `Your ${activeSpell.name} hits the ${def.name.toLowerCase()} for ${dmg} damage.`
           );
           this.grantXp("magic", activeSpell.baseXp + dmg * 2);
+          this.grantXp("defence", dmg);
           this.grantXp("hitpoints", Math.max(1, Math.round(dmg * 1.33)));
         } else {
           this.pushEvent(
@@ -3304,6 +3564,7 @@ export class GameSimulation {
           this.grantXp("attack", dmg * 2);
           this.grantXp("strength", dmg * 2);
         }
+        this.grantXp("defence", dmg);
         this.grantXp("hitpoints", Math.max(1, Math.round(dmg * 1.33)));
       } else {
         this.pushEvent("info", `You miss the ${def.name.toLowerCase()}.`);
@@ -3316,7 +3577,29 @@ export class GameSimulation {
         this.player.targetNpcId = null;
         this.player.action = "idle";
         this.pushEvent("skill", `You defeated the ${def.name.toLowerCase()}!`);
+        if (def.isBoss) {
+          this.pushEvent(
+            "skill",
+            `BOSS SLAIN! ${this.player.name} conquered ${def.name}! It will respawn shortly.`,
+            "chat"
+          );
+        }
         this.recordQuestProgress("kill", { npcKind: npc.kind });
+        const bounty = this.player.activeBounty;
+        if (bounty && bounty.targetKind === npc.kind && bounty.killed < bounty.required) {
+          bounty.killed += 1;
+          if (bounty.killed >= bounty.required) {
+            this.pushEvent(
+              "skill",
+              `Bounty target reached (${bounty.killed}/${bounty.required} ${bounty.targetName})! Report to any Guard to claim your reward.`
+            );
+          } else {
+            this.pushEvent(
+              "info",
+              `Bounty progress: ${bounty.killed} / ${bounty.required} ${bounty.targetName}.`
+            );
+          }
+        }
 
         if (
           npc.kind === "dark_wizard" &&
@@ -3691,6 +3974,44 @@ export class GameSimulation {
       );
     } else if (this.handleQuestNpcInteraction(npc.id, npc.kind, def.name, false)) {
       // Quest dialogue popup opened above.
+    } else if (npc.kind === "guard") {
+      const bounty = this.player.activeBounty;
+      if (!bounty) {
+        const streak = this.player.bountyStreak ?? 0;
+        const streakNote = streak > 0 ? ` Current streak: ${streak} (+${Math.min(100, streak * 10)}% coins).` : "";
+        this.player.activeDialogue = {
+          npcId: npc.id,
+          npcKind: npc.kind,
+          speakerName: def.name,
+          text: `Looking for paid work, adventurer? I have bounty contracts across Banereach.${streakNote}`,
+          options: [
+            { id: "accept_bounty", label: "Take bounty contract", action: "accept_bounty" },
+            { id: "close", label: "Not right now", action: "close" }
+          ]
+        };
+      } else if (bounty.killed >= bounty.required) {
+        this.player.activeDialogue = {
+          npcId: npc.id,
+          npcKind: npc.kind,
+          speakerName: def.name,
+          text: `Fine hunting! Ready to turn in your ${bounty.targetName} bounty for ${bounty.coinReward} gp and ${bounty.xpReward} combat XP?`,
+          options: [
+            { id: "claim_bounty", label: "Claim bounty reward", action: "claim_bounty" },
+            { id: "close", label: "Later", action: "close" }
+          ]
+        };
+      } else {
+        this.player.activeDialogue = {
+          npcId: npc.id,
+          npcKind: npc.kind,
+          speakerName: def.name,
+          text: `Active bounty: ${bounty.targetName} (${bounty.killed}/${bounty.required}) in ${bounty.regionHint}. Reward: ${bounty.coinReward} gp.`,
+          options: [
+            { id: "abandon_bounty", label: "Abandon bounty (resets streak)", action: "abandon_bounty" },
+            { id: "close", label: "Back to hunting", action: "close" }
+          ]
+        };
+      }
     } else if (def.dialogue && def.dialogue.length > 0) {
       const idx = this.npcDialogueIndex.get(npc.id) ?? 0;
       const line = def.dialogue[idx % def.dialogue.length];
@@ -3886,16 +4207,27 @@ export class GameSimulation {
           destZ = 331;
           message = "You ascend back to the Starter Town Bank Hall.";
         }
-      } else if (obj.x >= 160 && obj.x <= 190 && obj.z >= 40 && obj.z <= 65) {
-        // Capital City Grand Bank <-> Grand Bank Vault Basement
+      } else if (obj.x >= 160 && obj.x <= 190 && obj.z >= 40 && obj.z <= 75) {
+        // Highplane Grand Bank <-> Grand Bank Vault Basement
         if (obj.kind === "stairs_down") {
           destX = 164;
-          destZ = 47;
+          destZ = 70;
           message = "You descend into the Grand Bank Vault basement.";
         } else {
-          destX = 183;
-          destZ = 54;
+          destX = 171;
+          destZ = 56;
           message = "You ascend back to the Grand Bank.";
+        }
+      } else if (obj.x >= 170 && obj.x <= 195 && obj.z >= 330 && obj.z <= 360) {
+        // Redwatch Bank <-> Redwatch Bank Vault Basement
+        if (obj.kind === "stairs_down") {
+          destX = 178;
+          destZ = 353;
+          message = "You descend into the Redwatch Bank Vault basement.";
+        } else {
+          destX = 185;
+          destZ = 334;
+          message = "You ascend back to the Redwatch Bank.";
         }
       } else if (obj.kind === "stairs_down") {
         // King's Castle Floor 2 -> Floor 1

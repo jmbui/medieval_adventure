@@ -20,6 +20,11 @@ import { computeMaxMana, SPELL_DEFS, STAFF_INFINITE_RUNES } from "../shared/magi
 import { getBoneDef, PRAYER_DEFS } from "../shared/prayer.ts";
 import { QUEST_DEFS, QUEST_IDS, getQuestState } from "../shared/quests.ts";
 import { getItemSellValue, SHOPS } from "../shared/shops.ts";
+import {
+  CHAT_COLOR_LOG_HEX,
+  extractChatColor,
+  type ChatTextColor
+} from "../shared/social.ts";
 import type { ClientCommand, GameEvent } from "../shared/protocol.ts";
 import {
   FORGING_RECIPES,
@@ -45,7 +50,15 @@ export interface HudCallbacks {
   readonly onLogout: () => void;
 }
 
-type SidebarTab = "inventory" | "equipment" | "tools" | "spells" | "skills" | "quests" | "settings";
+type SidebarTab =
+  | "inventory"
+  | "equipment"
+  | "tools"
+  | "spells"
+  | "skills"
+  | "quests"
+  | "social"
+  | "settings";
 
 const SKILL_META: readonly { readonly id: SkillId; readonly label: string }[] = [
   { id: "attack", label: "Attack" },
@@ -192,6 +205,7 @@ const TAB_ICONS: Record<SidebarTab, string> = {
   spells: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 L12.2 7.8 L18 10 L12.2 12.2 L10 18 L7.8 12.2 L2 10 L7.8 7.8 Z" fill="currentColor"/></svg>`,
   skills: `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="10" width="3.5" height="7" rx="0.8" fill="currentColor"/><rect x="8.25" y="4" width="3.5" height="13" rx="0.8" fill="currentColor"/><rect x="13.5" y="7" width="3.5" height="10" rx="0.8" fill="currentColor"/></svg>`,
   quests: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 3.5h8.5a2 2 0 0 1 2 2v9.5a1.5 1.5 0 0 1-1.5 1.5H6.5A2.5 2.5 0 0 1 4 14V4.5a1 1 0 0 1 1-1zm1.5 3v1.4h6.5V6.5H6.5zm0 3v1.4h6.5V9.5H6.5zm0 3v1.4h4.2v-1.4H6.5z" fill="currentColor"/></svg>`,
+  social: `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.4" cy="7.2" r="2.6" fill="currentColor"/><path d="M2.8 15.8c0-2.5 2.1-4.2 4.6-4.2s4.6 1.7 4.6 4.2v.6H2.8v-.6z" fill="currentColor"/><circle cx="13.8" cy="8.1" r="2" fill="currentColor" opacity="0.82"/><path d="M12.6 12.1c2.2 0 4.6 1.4 4.6 3.7v.6h-3.8v-.8c0-1.3-.3-2.5-.8-3.5z" fill="currentColor" opacity="0.82"/></svg>`,
   settings: `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.2 2.2l.4 1.9c.5.1.9.3 1.3.6l1.7-.9 1.6 2.7-1.4 1.3c.1.4.1.9 0 1.4l1.4 1.3-1.6 2.7-1.7-.9c-.4.3-.8.5-1.3.6l-.4 1.9H8.8l-.4-1.9c-.5-.1-.9-.3-1.3-.6l-1.7.9-1.6-2.7 1.4-1.3c-.1-.5-.1-1 0-1.4L3.8 6.5l1.6-2.7 1.7.9c.4-.3.8-.5 1.3-.6l.4-1.9h2.4zM10 7.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z" fill="currentColor"/></svg>`
 };
 
@@ -235,10 +249,17 @@ export class GameHud {
   private readonly totalLevelEl: HTMLElement;
   private readonly questsEl: HTMLElement;
   private readonly questsMetaEl: HTMLElement;
+  private readonly socialListEl: HTMLElement;
+  private readonly socialMetaEl: HTMLElement;
+  private readonly socialInputEl: HTMLInputElement;
+  private readonly socialFriendsBtn: HTMLButtonElement;
+  private readonly socialIgnoreBtn: HTMLButtonElement;
   private readonly settingsDebugEl: HTMLElement;
   private readonly debugToggleInput: HTMLInputElement;
 
   private activeTab: SidebarTab = "inventory";
+  private socialMode: "friends" | "ignore" = "friends";
+  private pendingChatColor: ChatTextColor | null = null;
   private selectedAnvilMaterial: MetalMaterial = "copper";
   private selectedFletchWood: WoodMaterial = "pine";
   private selectedArrowMetal: MetalMaterial = "copper";
@@ -352,6 +373,10 @@ export class GameHud {
             ${TAB_ICONS.quests}
             <span>Quests</span>
           </button>
+          <button class="hud-tab" id="tab-social" type="button" role="tab" aria-selected="false" title="Friends & Ignore">
+            ${TAB_ICONS.social}
+            <span>Social</span>
+          </button>
           <button class="hud-tab" id="tab-settings" type="button" role="tab" aria-selected="false" title="Settings & Controls">
             ${TAB_ICONS.settings}
             <span>Menu</span>
@@ -409,6 +434,23 @@ export class GameHud {
             </div>
             <div class="hud-quests" id="hud-quests"></div>
             <div class="hud-footnote">Talk to quest givers to start &amp; turn in</div>
+          </section>
+
+          <section class="hud-pane" id="pane-social" role="tabpanel" hidden>
+            <div class="hud-pane-header">
+              <span>Social</span>
+              <span class="hud-meta" id="hud-social-meta">0 / 50</span>
+            </div>
+            <div class="hud-social-modes" role="tablist" aria-label="Social list mode">
+              <button class="hud-social-mode is-active" id="btn-social-friends" type="button">Friends</button>
+              <button class="hud-social-mode" id="btn-social-ignore" type="button">Ignore</button>
+            </div>
+            <form class="hud-social-form" id="hud-social-form">
+              <input id="hud-social-input" type="text" maxlength="18" placeholder="Player name" autocomplete="off" />
+              <button type="submit" id="btn-social-add">Add</button>
+            </form>
+            <div class="hud-social-list" id="hud-social-list"></div>
+            <div class="hud-footnote">/addfriend &bull; /unfriend &bull; /ignore &bull; /unignore</div>
           </section>
 
           <section class="hud-pane" id="pane-settings" role="tabpanel" hidden>
@@ -474,6 +516,11 @@ export class GameHud {
     this.totalLevelEl = this.root.querySelector("#hud-total-level")!;
     this.questsEl = this.root.querySelector("#hud-quests")!;
     this.questsMetaEl = this.root.querySelector("#hud-quests-meta")!;
+    this.socialListEl = this.root.querySelector("#hud-social-list")!;
+    this.socialMetaEl = this.root.querySelector("#hud-social-meta")!;
+    this.socialInputEl = this.root.querySelector("#hud-social-input")!;
+    this.socialFriendsBtn = this.root.querySelector("#btn-social-friends")!;
+    this.socialIgnoreBtn = this.root.querySelector("#btn-social-ignore")!;
     this.settingsDebugEl = this.root.querySelector("#hud-settings-debug")!;
     this.debugToggleInput = this.root.querySelector("#toggle-debug")!;
 
@@ -484,6 +531,7 @@ export class GameHud {
       spells: this.root.querySelector("#tab-spells")!,
       skills: this.root.querySelector("#tab-skills")!,
       quests: this.root.querySelector("#tab-quests")!,
+      social: this.root.querySelector("#tab-social")!,
       settings: this.root.querySelector("#tab-settings")!
     };
     this.tabPanes = {
@@ -493,6 +541,7 @@ export class GameHud {
       spells: this.root.querySelector("#pane-spells")!,
       skills: this.root.querySelector("#pane-skills")!,
       quests: this.root.querySelector("#pane-quests")!,
+      social: this.root.querySelector("#pane-social")!,
       settings: this.root.querySelector("#pane-settings")!
     };
 
@@ -564,15 +613,81 @@ export class GameHud {
       this.callbacks.onLogout();
     });
 
+    this.socialFriendsBtn.addEventListener("click", () => {
+      this.socialMode = "friends";
+      this.socialFriendsBtn.classList.add("is-active");
+      this.socialIgnoreBtn.classList.remove("is-active");
+      this.socialInputEl.placeholder = "Add friend name";
+      if (this.lastSnapshot) {
+        this.renderSocialPanel(this.lastSnapshot);
+      }
+    });
+
+    this.socialIgnoreBtn.addEventListener("click", () => {
+      this.socialMode = "ignore";
+      this.socialIgnoreBtn.classList.add("is-active");
+      this.socialFriendsBtn.classList.remove("is-active");
+      this.socialInputEl.placeholder = "Ignore player name";
+      if (this.lastSnapshot) {
+        this.renderSocialPanel(this.lastSnapshot);
+      }
+    });
+
+    const socialForm = this.root.querySelector("#hud-social-form") as HTMLFormElement;
+    socialForm.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      const name = this.socialInputEl.value.trim();
+      if (!name) return;
+      this.callbacks.onCommand(
+        this.socialMode === "friends" ? { type: "add_friend", name } : { type: "add_ignore", name }
+      );
+      this.socialInputEl.value = "";
+      this.socialInputEl.blur();
+    });
+
     const chatForm = this.root.querySelector("#hud-chat-form") as HTMLFormElement;
     const chatInput = this.root.querySelector("#hud-chat-input") as HTMLInputElement;
+    const syncChatInputColor = (): void => {
+      chatInput.style.color = this.pendingChatColor
+        ? CHAT_COLOR_LOG_HEX[this.pendingChatColor]
+        : "";
+    };
+    chatInput.addEventListener("input", () => {
+      const value = chatInput.value;
+      if (value.length === 0) {
+        this.pendingChatColor = null;
+        syncChatInputColor();
+        return;
+      }
+      if (/@(?:red|grn|blu)@/i.test(value)) {
+        const extracted = extractChatColor(value);
+        if (extracted.color) {
+          this.pendingChatColor = extracted.color;
+        }
+        const stripped = value.replace(/@(?:red|grn|blu)@/gi, "");
+        const cursor = chatInput.selectionStart ?? stripped.length;
+        const removedBeforeCursor =
+          value.slice(0, cursor).length -
+          value.slice(0, cursor).replace(/@(?:red|grn|blu)@/gi, "").length;
+        chatInput.value = stripped;
+        const nextPos = Math.max(0, cursor - removedBeforeCursor);
+        chatInput.setSelectionRange(nextPos, nextPos);
+        syncChatInputColor();
+      }
+    });
     chatForm.addEventListener("submit", (evt) => {
       evt.preventDefault();
-      const message = chatInput.value.trim();
-      if (message.length > 0) {
+      const rawMessage = chatInput.value.trim();
+      if (rawMessage.length > 0) {
+        const message =
+          this.pendingChatColor && !rawMessage.startsWith("/")
+            ? `@${this.pendingChatColor}@${rawMessage}`
+            : rawMessage;
         this.callbacks.onCommand({ type: "chat_say", message });
         chatInput.value = "";
       }
+      this.pendingChatColor = null;
+      syncChatInputColor();
       chatInput.blur();
     });
 
@@ -649,7 +764,9 @@ export class GameHud {
     for (const evt of filtered) {
       const line = document.createElement("div");
       const channel = evt.channel ?? "game";
-      line.className = `chat-line chat-${evt.category} chat-channel-${channel}`;
+      line.className = evt.chatColor
+        ? `chat-line chat-${evt.category} chat-channel-${channel} chat-color-${evt.chatColor}`
+        : `chat-line chat-${evt.category} chat-channel-${channel}`;
       line.textContent = evt.message;
       this.chatLogEl.appendChild(line);
     }
@@ -657,8 +774,14 @@ export class GameHud {
   }
 
   public appendEvents(events: readonly GameEvent[]): void {
+    const ignored = new Set(
+      (this.lastSnapshot?.player.ignoreList ?? []).map((n) => n.toLowerCase())
+    );
     let sawChat = false;
     for (const evt of events) {
+      if (evt.speakerName && ignored.has(evt.speakerName.toLowerCase())) {
+        continue;
+      }
       this.chatHistory.push(evt);
       if ((evt.channel ?? "game") === "chat") {
         sawChat = true;
@@ -712,6 +835,9 @@ export class GameHud {
     }
     if (this.activeTab === "quests") {
       this.renderQuestsPanel(snapshot);
+    }
+    if (this.activeTab === "social") {
+      this.renderSocialPanel(snapshot);
     }
 
     const usedSlots = p.inventory.filter((slot) => slot !== null).length;
@@ -1252,6 +1378,31 @@ export class GameHud {
       p.inventory.reduce((sum, s) => (s && s.itemId === itemId ? sum + s.quantity : sum), 0);
 
     this.questsEl.innerHTML = "";
+    const bounty = p.activeBounty;
+    const streak = p.bountyStreak ?? 0;
+    const bountyCard = document.createElement("div");
+    bountyCard.className =
+      bounty && bounty.killed >= bounty.required ? "quest-card hud-bounty-card is-ready" : "quest-card hud-bounty-card";
+    if (!bounty) {
+      bountyCard.innerHTML = `
+        <div class="quest-card-header">
+          <span class="quest-name">Bounty Contract</span>
+          <span class="quest-status">${streak > 0 ? `Streak ${streak}` : "Repeatable"}</span>
+        </div>
+        <div class="quest-summary">Speak with any Guard to take a hunting bounty for coins &amp; combat XP.</div>
+      `;
+    } else {
+      const done = bounty.killed >= bounty.required;
+      bountyCard.innerHTML = `
+        <div class="quest-card-header">
+          <span class="quest-name">Bounty: ${bounty.targetName}</span>
+          <span class="quest-status">${done ? "Turn In" : `${bounty.killed} / ${bounty.required}`}</span>
+        </div>
+        <div class="quest-summary">${bounty.regionHint} &bull; Reward: ${bounty.coinReward} gp, ${bounty.xpReward} XP${streak > 0 ? ` (Streak ${streak})` : ""}</div>
+      `;
+    }
+    this.questsEl.appendChild(bountyCard);
+
     for (const id of QUEST_IDS) {
       const def = QUEST_DEFS[id];
       const state = getQuestState(p.quests, id);
@@ -1323,7 +1474,7 @@ export class GameHud {
       locked.className = "spellbook-locked";
       locked.innerHTML = `
         <strong>Magic Locked</strong>
-        <p>Speak with <em>Mage Alaric</em> at the Arcane Emporium in Capital City to receive a starter staff &amp; runes.</p>
+        <p>Speak with <em>Mage Alaric</em> at the Arcane Emporium in Highplane to receive a starter staff &amp; runes.</p>
       `;
       this.spellbookBodyEl.appendChild(locked);
       return;
@@ -2061,6 +2212,30 @@ export class GameHud {
       this.callbacks.onCommand({ type: "walk_to", target: { x: target.x, z: target.z } });
     });
 
+    const targetLower = target.playerName.toLowerCase();
+    const isFriend = (this.lastSnapshot?.player.friends ?? []).some(
+      (n) => n.toLowerCase() === targetLower
+    );
+    const isIgnored = (this.lastSnapshot?.player.ignoreList ?? []).some(
+      (n) => n.toLowerCase() === targetLower
+    );
+
+    addOption(isFriend ? `Remove Friend` : `Add Friend`, () => {
+      this.callbacks.onCommand(
+        isFriend
+          ? { type: "remove_friend", name: target.playerName }
+          : { type: "add_friend", name: target.playerName }
+      );
+    });
+
+    addOption(isIgnored ? `Unignore` : `Ignore`, () => {
+      this.callbacks.onCommand(
+        isIgnored
+          ? { type: "remove_ignore", name: target.playerName }
+          : { type: "add_ignore", name: target.playerName }
+      );
+    });
+
     addOption("Cancel", () => {});
 
     this.root.appendChild(menu);
@@ -2073,6 +2248,94 @@ export class GameHud {
     this.contextMenuEl = menu;
     window.addEventListener("pointerdown", this.handleGlobalPointerDown);
     window.addEventListener("keydown", this.handleGlobalKeyDown);
+  }
+
+  private renderSocialPanel(snapshot: GameSnapshot): void {
+    const friends = snapshot.player.friends ?? [];
+    const ignores = snapshot.player.ignoreList ?? [];
+    const onlineSet = new Set((snapshot.onlineFriends ?? []).map((n) => n.toLowerCase()));
+    const list = this.socialMode === "friends" ? friends : ignores;
+    this.socialMetaEl.textContent = `${list.length} / 50`;
+    this.socialListEl.innerHTML = "";
+
+    if (list.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "hud-social-empty";
+      empty.textContent =
+        this.socialMode === "friends"
+          ? "No friends added yet."
+          : "No players ignored.";
+      this.socialListEl.appendChild(empty);
+      return;
+    }
+
+    const sorted =
+      this.socialMode === "friends"
+        ? [...list].sort((a, b) => {
+            const ao = onlineSet.has(a.toLowerCase()) ? 0 : 1;
+            const bo = onlineSet.has(b.toLowerCase()) ? 0 : 1;
+            return ao !== bo ? ao - bo : a.localeCompare(b);
+          })
+        : [...list].sort((a, b) => a.localeCompare(b));
+
+    for (const name of sorted) {
+      const row = document.createElement("div");
+      row.className = "hud-social-row";
+      const isOnline = this.socialMode === "friends" && onlineSet.has(name.toLowerCase());
+
+      const left = document.createElement("div");
+      left.className = "hud-social-name";
+      if (this.socialMode === "friends") {
+        const dot = document.createElement("span");
+        dot.className = isOnline ? "hud-social-dot is-online" : "hud-social-dot";
+        dot.title = isOnline ? "Online" : "Offline";
+        left.appendChild(dot);
+      }
+      const label = document.createElement("span");
+      label.textContent = name;
+      left.appendChild(label);
+      row.appendChild(left);
+
+      const actions = document.createElement("div");
+      actions.className = "hud-social-actions";
+
+      if (this.socialMode === "friends") {
+        const whisperBtn = document.createElement("button");
+        whisperBtn.type = "button";
+        whisperBtn.className = "hud-social-btn";
+        whisperBtn.title = `Whisper ${name}`;
+        whisperBtn.textContent = "W";
+        whisperBtn.addEventListener("click", () => {
+          const chatInput = this.root.querySelector("#hud-chat-input") as HTMLInputElement | null;
+          if (!chatInput) return;
+          const formatted = /\s/.test(name) ? `"${name}"` : name;
+          if (this.isChatCollapsed) {
+            this.isChatCollapsed = false;
+            this.chatPanelEl.classList.remove("is-collapsed");
+          }
+          chatInput.value = `/w ${formatted} `;
+          chatInput.focus();
+        });
+        actions.appendChild(whisperBtn);
+      }
+
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "hud-social-btn is-danger";
+      removeBtn.title = this.socialMode === "friends" ? `Remove ${name}` : `Unignore ${name}`;
+      removeBtn.textContent = "×";
+      removeBtn.addEventListener("click", () => {
+        this.callbacks.onCommand(
+          this.socialMode === "friends"
+            ? { type: "remove_friend", name }
+            : { type: "remove_ignore", name }
+        );
+      });
+      actions.appendChild(removeBtn);
+
+      row.appendChild(actions);
+      this.socialListEl.appendChild(row);
+    }
   }
 
   public closePlayerContextMenu(): void {
